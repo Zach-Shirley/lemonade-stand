@@ -34,8 +34,54 @@ export const SUPPLIES = {
   sugar:  { name: 'Sugar',  unit: 'scoop', icon: '🧂', base: 0.07, packs: [20, 60, 150], disc: [1, 0.93, 0.85] },
   ice:    { name: 'Ice',    unit: 'cube',  icon: '🧊', base: 0.009, packs: [100, 300, 800], disc: [1, 0.92, 0.84] },
   cups:   { name: 'Cups',   unit: 'cup',   icon: '🥤', base: 0.045, packs: [25, 75, 200], disc: [1, 0.93, 0.85] },
+  berries: { name: 'Strawberries', unit: 'berry', icon: '🍓', base: 0.2, packs: [12, 36, 90], disc: [1, 0.93, 0.85], drink: 'pink' },
+  tea:    { name: 'Tea bags', unit: 'bag',   icon: '🍵', base: 0.09, packs: [20, 60, 150], disc: [1, 0.93, 0.85], drink: 'tea' },
 };
-export const SUPPLY_KEYS = ['lemons', 'sugar', 'ice', 'cups'];
+export const SUPPLY_KEYS = ['lemons', 'sugar', 'ice', 'cups', 'berries', 'tea'];
+
+// ---------- the menu ----------
+// Each drink has pitcher ingredients (per pitcher), ice per cup and a price. Customers each have a favorite.
+export const DRINKS = {
+  classic: { name: 'Lemonade', short: 'Lemonade', icon: '🍋', cost: 0, ings: ['lemons', 'sugar'], wtp: 1.0, color: '#ffe14d',
+    desc: 'The classic.' },
+  pink: { name: 'Pink Lemonade', short: 'Pink', icon: '🍓', cost: 150, ings: ['lemons', 'sugar', 'berries'], wtp: 1.25, color: '#ff8fb1',
+    desc: 'Lemons, sugar and strawberries. Families at the park, the corner and the boardwalk love it, and it sells for more.' },
+  tea: { name: 'Iced Tea', short: 'Iced Tea', icon: '🧋', cost: 300, ings: ['tea', 'sugar'], wtp: 0.95, color: '#b5651d',
+    desc: 'Cheap to brew. Shoppers, travelers and sports fans like it, and it sells better on cooler days.' },
+};
+export const DRINK_KEYS = ['classic', 'pink', 'tea'];
+export const DRINK_DEFAULTS = {
+  pink: { owned: false, on: false, lemons: 4, sugar: 5, berries: 4, ice: 4, price: 1.25 },
+  tea: { owned: false, on: false, tea: 4, sugar: 3, ice: 5, price: 0.95 },
+};
+export const recipeOf = (state, d) => (d === 'classic' ? state.recipe : state.drinks[d]);
+export const drinkOwned = (state, d) => d === 'classic' || !!(state.drinks[d] && state.drinks[d].owned);
+export function menu(state) {
+  const m = DRINK_KEYS.filter((d) => drinkOwned(state, d) && recipeOf(state, d).on !== false);
+  return m.length ? m : ['classic'];
+}
+export function buyDrink(state, d) {
+  if (drinkOwned(state, d) || state.cash < DRINKS[d].cost) return false;
+  state.cash = round2(state.cash - DRINKS[d].cost);
+  state.drinks[d].owned = true; state.drinks[d].on = true; state.spent.invest += DRINKS[d].cost;
+  return true;
+}
+// how much each kind of customer at a spot prefers each drink
+export function drinkWeights(key, temp) {
+  const family = key === 'park' || key === 'beach' || key === 'corner';
+  const sitdown = key === 'mall' || key === 'airport' || key === 'stadium';
+  return { classic: 1, pink: 0.75 * (family ? 1.5 : 1), tea: 0.6 * (sitdown ? 1.7 : 1) * (temp < 75 ? 1.4 : temp > 92 ? 0.8 : 1) };
+}
+// stop and price multipliers: lemonade is everyone's baseline; finding a different favorite is a bonus,
+// being handed a drink you didn't want (when there's no lemonade) is a small minus
+export function drinkFit(fav, d) {
+  if (d === fav) return fav === 'classic' ? { stop: 1, wtp: 1 } : { stop: 1.3, wtp: DRINKS[d].wtp * 1.1 };
+  if (d === 'classic') return { stop: 1, wtp: 1 };
+  return { stop: 0.85, wtp: DRINKS[d].wtp * 0.9 };
+}
+// the drink a customer whose favorite is fav gets from this menu
+function drinkServed(menuList, fav) { return menuList.includes(fav) ? fav : menuList.includes('classic') ? 'classic' : menuList[0]; }
+
 
 export const LOCATIONS = {
   corner:  { name: 'Street Corner', icon: '🏠', cost: 0,    rent: 0,  base: 80,  wealth: 1.0,  heatSens: 1.0, desc: 'Your front sidewalk. Free, steady, small.' },
@@ -59,7 +105,13 @@ export function buyUpgrade(state, key) {
   state.cash = round2(state.cash - c); st.level = (st.level || 0) + 1; state.spent.invest += c;
   return true;
 }
+// A stand's own price is the lemonade price there; other drinks scale with it.
 export const priceAt = (state, key) => (state.stands[key] && state.stands[key].price != null ? state.stands[key].price : state.recipe.price);
+export function drinkPriceAt(state, key, d) {
+  if (d === 'classic') return priceAt(state, key);
+  const ratio = priceAt(state, key) / Math.max(0.05, state.recipe.price);
+  return round2(recipeOf(state, d).price * ratio);
+}
 // what the weather means at a spot (indoor spots shrug off rain and gain shoppers)
 function wx(key, weather) {
   if (!LOCATIONS[key].indoor) return WEATHER[weather];
@@ -164,8 +216,9 @@ export function packPrice(prices, key, i) {
 export function newGame(mode = 'season', seed = (Math.random() * 2 ** 31) | 0) {
   return {
     v: SAVE_VERSION, mode, seed, day: 1, cash: START_CASH, rep: 40,
-    inv: { lemons: 0, sugar: 0, ice: 0, cups: 0 },
-    recipe: { lemons: 5, sugar: 4, ice: 4, price: 1.0 },
+    inv: { lemons: 0, sugar: 0, ice: 0, cups: 0, berries: 0, tea: 0 },
+    recipe: { lemons: 5, sugar: 4, ice: 4, price: 1.0, on: true },
+    drinks: { pink: { ...DRINK_DEFAULTS.pink }, tea: { ...DRINK_DEFAULTS.tea } },
     owned: { corner: true },
     stands: { corner: { open: true, helpers: 0, level: 0, price: null } },
     here: 'corner',
@@ -186,6 +239,7 @@ export function migrate(s) {
   const out = { ...base, ...s };
   out.inv = { ...base.inv, ...(s.inv || {}) };
   out.recipe = { ...base.recipe, ...(s.recipe || {}) };
+  out.drinks = { pink: { ...DRINK_DEFAULTS.pink, ...((s.drinks && s.drinks.pink) || {}) }, tea: { ...DRINK_DEFAULTS.tea, ...((s.drinks && s.drinks.tea) || {}) } };
   out.owned = { ...base.owned, ...(s.owned || {}) };
   out.stands = { ...base.stands, ...(s.stands || {}) };
   out.equip = { ...(s.equip || {}) };
@@ -235,9 +289,26 @@ export function buyEquip(state, key) {
 
 export const cupsPerPitcher = (state) => (state.equip.juicer ? 13 : 10);
 
-export function costPerCup(state, prices, recipe = state.recipe) {
+export function costPerCup(state, prices, recipe = state.recipe, d = 'classic') {
   const cpp = cupsPerPitcher(state);
-  return recipe.lemons * prices.lemons / cpp + recipe.sugar * prices.sugar / cpp + recipe.ice * prices.ice + prices.cups;
+  let c = recipe.ice * prices.ice + prices.cups;
+  for (const k of DRINKS[d].ings) c += (recipe[k] || 0) * prices[k] / cpp;
+  return c;
+}
+export const drinkCost = (state, prices, d) => costPerCup(state, prices, recipeOf(state, d), d);
+// cups you could make right now (ingredients for different drinks counted separately, so a little optimistic)
+export function makeableCups(state) {
+  const cpp = cupsPerPitcher(state);
+  let pitcherCups = 0;
+  for (const d of menu(state)) {
+    const rc = recipeOf(state, d);
+    let n = Infinity;
+    for (const k of DRINKS[d].ings) if (rc[k] > 0) n = Math.min(n, Math.floor(state.inv[k] / rc[k]));
+    pitcherCups += (n === Infinity ? 0 : n) * cpp;
+  }
+  const r0 = recipeOf(state, menu(state)[0]);
+  const iceCups = r0.ice ? Math.floor(state.inv.ice / r0.ice) : Infinity;
+  return Math.max(0, Math.min(pitcherCups, state.inv.cups, iceCups));
 }
 
 // stands that will actually open, and staffing problems
@@ -305,7 +376,31 @@ export const REASONS = {
   soldout: { text: 'Sold out?!', emoji: '😢' },
   line:    { text: 'Line\'s too long', emoji: '⏳' },
   rival:   { text: 'Went to the rival', emoji: '🏃' },
+  fruity:  { text: 'Too much strawberry', emoji: '🫠' },
+  bland:   { text: 'Where\'s the strawberry?', emoji: '🤔' },
+  bitter:  { text: 'Too bitter', emoji: '😬' },
+  plain:   { text: 'Needs sugar', emoji: '😑' },
 };
+const TASTE_FLAWS = ['sour', 'sweet', 'watery', 'strong', 'warm', 'icy', 'fruity', 'bland', 'bitter', 'plain'];
+export const isTasteFlaw = (k) => TASTE_FLAWS.includes(k);
+
+function tasteFor(d, rc, iceUsed, temp, r) {
+  if (d === 'classic') return tasteOf(rc, iceUsed, temp, r);
+  const pI = temp / 20 + gauss(r) * 0.6;
+  const dI = (iceUsed - pI) / 2.4;
+  let dims;
+  if (d === 'pink') {
+    const ratio = rc.lemons / Math.max(0.5, rc.sugar);
+    const dS = (ratio - (0.85 + gauss(r) * 0.15)) / 0.4, dL = (rc.lemons - (4.2 + gauss(r) * 0.7)) / 2, dB = (rc.berries - (4 + gauss(r) * 0.8)) / 2;
+    dims = [[dS, 0.45, 'sour', 'sweet'], [dL, 0.3, 'strong', 'watery'], [dB, 0.35, 'fruity', 'bland'], [dI, 0.32, 'icy', 'warm']];
+  } else {
+    const dT = (rc.tea - (4 + gauss(r) * 0.7)) / 2, dS = (rc.sugar - (3 + gauss(r) * 0.8)) / 2.2;
+    dims = [[dT, 0.4, 'bitter', 'watery'], [dS, 0.4, 'sweet', 'plain'], [dI, 0.32, 'icy', 'warm']];
+  }
+  const pen = dims.reduce((a, [v, w]) => a + v * v * w, 0);
+  const worst = dims.map(([v, w, hi, lo]) => [Math.abs(v) * Math.sqrt(w), v > 0 ? hi : lo]).sort((a, b) => b[0] - a[0])[0];
+  return { taste: clamp(1 - pen, 0, 1), flaw: worst[1] };
+}
 
 function tasteOf(recipe, iceUsed, temp, r) {
   const pS = 1.2 + gauss(r) * 0.18;           // preferred lemon:sugar ratio
@@ -328,7 +423,12 @@ export function runDay(state) {
   const heat = heatOf(temp);
   const stands = openStands(state);
   const recipe = { ...state.recipe };
+  const menuList = menu(state);
+  const recipes = {}; menuList.forEach((d) => (recipes[d] = { ...recipeOf(state, d) }));
   const prices = {}; stands.forEach((k) => (prices[k] = priceAt(state, k)));
+  const dPrices = {}; stands.forEach((k) => { dPrices[k] = {}; menuList.forEach((d) => (dPrices[k][d] = drinkPriceAt(state, k, d))); });
+  const pitchers = {}; menuList.forEach((d) => (pitchers[d] = 0));
+  const perDrink = {}; menuList.forEach((d) => (perDrink[d] = { cups: 0, revenue: 0 }));
   const cpp = cupsPerPitcher(state);
   const costs = dailyCosts(state);
   const startInv = { ...state.inv };
@@ -347,7 +447,6 @@ export function runDay(state) {
   people.sort((a, b) => a.t - b.t);
 
   const inv = state.inv;
-  let pitcher = 0;
   const served = {}; stands.forEach((k) => (served[k] = new Array(HOURS).fill(0)));
   const events = [];
   const tally = {}; Object.keys(REASONS).forEach((k) => (tally[k] = 0));
@@ -360,13 +459,19 @@ export function runDay(state) {
   const rivalBefore = state.rival ? { ...state.rival } : null;
   for (const p of people) {
     perStand[p.key].people++;
+    // each passerby has a favorite drink; finding it on the menu makes them likelier to stop and pay
+    const wts = drinkWeights(p.key, temp);
+    let roll = r() * (wts.classic + wts.pink + wts.tea), fav = 'classic';
+    for (const d of DRINK_KEYS) { if (roll < wts[d]) { fav = d; break; } roll -= wts[d]; }
+    const drink = drinkServed(menuList, fav);
+    const fit = drinkFit(fav, drink);
     const thirst = r();
     const h = heatAt(p.key, heat);
-    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade), 0.04, 0.95);
+    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade) * fit.stop, 0.04, 0.95);
     if (r() > stopP) { events.push({ t: p.t, key: p.key, kind: 'pass' }); continue; }
     stoppers++;
-    const price = prices[p.key];
-    const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
+    const price = dPrices[p.key][drink];
+    const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * fit.wtp * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
     let reason;
     const rv = state.rival && state.rival.key === p.key ? state.rival : null;
     if (rv && r() < rivalPull(state, price)) { reason = 'rival'; rivalCups++; }
@@ -375,16 +480,18 @@ export function runDay(state) {
       const hr = Math.min(HOURS - 1, Math.floor(p.t * HOURS));
       if (served[p.key][hr] >= serveRate(state, p.key)) reason = 'line';
       else {
-        if (pitcher <= 0 && inv.lemons >= recipe.lemons && inv.sugar >= recipe.sugar) {
-          inv.lemons -= recipe.lemons; inv.sugar -= recipe.sugar; pitcher = cpp;
+        const rc = recipes[drink];
+        if (pitchers[drink] <= 0 && DRINKS[drink].ings.every((k) => inv[k] >= rc[k])) {
+          DRINKS[drink].ings.forEach((k) => (inv[k] -= rc[k])); pitchers[drink] = cpp;
         }
-        if (pitcher <= 0 || inv.cups <= 0) reason = 'soldout';
+        if (pitchers[drink] <= 0 || inv.cups <= 0) reason = 'soldout';
         else {
-          const iceUsed = Math.min(recipe.ice, inv.ice);
-          inv.ice -= iceUsed; inv.cups--; pitcher--;
+          const iceUsed = Math.min(rc.ice, inv.ice);
+          inv.ice -= iceUsed; inv.cups--; pitchers[drink]--;
+          perDrink[drink].cups++; perDrink[drink].revenue += price;
           served[p.key][hr]++;
           cupsSold++; revenue += price; perStand[p.key].cups++; perStand[p.key].revenue += price;
-          const { taste, flaw } = tasteOf(recipe, iceUsed, temp, r);
+          const { taste, flaw } = tasteFor(drink, rc, iceUsed, temp, r);
           const fair = clamp(1 - price / wtp, 0, 1);
           const sat = clamp(taste * 0.85 + fair * 0.3, 0, 1);
           satSum += sat; buyers++;
@@ -395,7 +502,7 @@ export function runDay(state) {
     tally[reason]++;
     if (reason === 'soldout' && soldOutAt == null) soldOutAt = p.t;
     const paid = !['pricey', 'line', 'soldout', 'rival'].includes(reason);
-    events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid, price });
+    events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid, price, drink });
   }
 
   // reputation carries over
@@ -418,6 +525,8 @@ export function runDay(state) {
   inv.ice -= melted;
   const spoiled = state.equip.fridge ? 0 : Math.floor(inv.lemons * 0.2);
   inv.lemons -= spoiled;
+  const berriesSpoiled = Math.floor(inv.berries * (state.equip.fridge ? 0.1 : 0.25));
+  inv.berries -= berriesSpoiled;
   if (state.equip.icemaker) inv.ice += 400;
 
   const supplies = round2(state.spent.supplies);
@@ -435,7 +544,7 @@ export function runDay(state) {
     day: state.day, weather, temp, forecast: info.forecast, event: info.event, gameday: info.gameday,
     stands, perStand, cups: cupsSold, revenue, supplies, repaid, debt: state.debt, rent: costs.rent, wages: costs.wages, profit,
     people: people.length, stoppers, tally, rep: state.rep, repDelta: Math.round((state.rep - prevRep) * 10) / 10,
-    melted, spoiled, avgSat: Math.round(avgSat * 100), price: recipe.price, prices, recipe,
+    melted, spoiled, berriesSpoiled, menu: menuList, perDrink, avgSat: Math.round(avgSat * 100), price: recipe.price, prices, recipe,
     used: { lemons: startInv.lemons - inv.lemons - spoiled, sugar: startInv.sugar - inv.sugar },
   };
 
@@ -504,30 +613,43 @@ export function takeLoan(state) { state.cash = round2(state.cash + LOAN); state.
 export const worth = (state) => round2(state.cash - (state.debt || 0));
 // the cheapest way to make anything at all: one small pack of whatever is missing for one pitcher
 export function starterCost(state, info = today(state)) {
-  const r = state.recipe, need = { lemons: r.lemons, sugar: r.sugar, ice: r.ice, cups: 1 };
+  const d = menu(state)[0], r = recipeOf(state, d), need = { ice: r.ice, cups: 1 };
+  DRINKS[d].ings.forEach((k) => (need[k] = r[k]));
   let c = 0;
-  for (const k of SUPPLY_KEYS) if (state.inv[k] < need[k]) c += packPrice(info.prices, k, 0);
+  for (const k of Object.keys(need)) if (state.inv[k] < need[k]) c += packPrice(info.prices, k, 0);
   return round2(c);
 }
-export const TARGETS = { bronze: 1200, silver: 2200, gold: 3500 };
+export const TARGETS = { bronze: 1200, silver: 2400, gold: 4000 };
 export function medalFor(cash) {
   return cash >= TARGETS.gold ? 'gold' : cash >= TARGETS.silver ? 'silver' : cash >= TARGETS.bronze ? 'bronze' : null;
 }
 
 // Rough demand estimate for one-tap "stock up" and bots.
-export function estimateStand(state, key, info = today(state)) {
+// expected cups at one stand today, split by drink
+export function estimateStandMix(state, key, info = today(state)) {
   const f = shownForecast(state, info);
   const h = heatAt(key, heatOf(f.temp));
   const n = expectedTraffic(state, key, f.weather, f.temp, info);
-  const stopP = clamp((0.18 + 0.55 * 0.5 * (0.4 + h) + state.rep / 500) * wx(key, f.weather).stop, 0.04, 0.95);
+  const stop0 = clamp((0.18 + 0.55 * 0.5 * (0.4 + h) + state.rep / 500) * wx(key, f.weather).stop, 0.04, 0.95);
   const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * h) * (0.85 + state.rep / 330);
-  // share of stoppers whose willingness beats the price (lognormal, sigma .22)
-  const z = Math.log(priceAt(state, key) / wtpMed) / 0.22;
-  let accept = 1 - normCdf(z);
-  if (state.rival && state.rival.key === key) accept *= 1 - rivalPull(state, priceAt(state, key));
+  const m = menu(state), wts = drinkWeights(key, f.temp);
+  const wsum = wts.classic + wts.pink + wts.tea;
+  const mix = {}; m.forEach((d) => (mix[d] = 0));
+  let total = 0;
+  for (const fav of DRINK_KEYS) {
+    const d = drinkServed(m, fav), fit = drinkFit(fav, d);
+    const price = drinkPriceAt(state, key, d);
+    // share of stoppers whose willingness beats the price (lognormal, sigma .22)
+    let accept = 1 - normCdf(Math.log(price / (wtpMed * fit.wtp)) / 0.22);
+    if (state.rival && state.rival.key === key) accept *= 1 - rivalPull(state, price);
+    const c = n * (wts[fav] / wsum) * Math.min(0.95, stop0 * fit.stop) * accept;
+    mix[d] += c; total += c;
+  }
   const cap = serveRate(state, key) * HOURS * 0.8;
-  return Math.min(cap, n * stopP * accept);
+  if (total > cap) { const k = cap / total; for (const d in mix) mix[d] *= k; total = cap; }
+  return { total, mix };
 }
+export function estimateStand(state, key, info = today(state)) { return estimateStandMix(state, key, info).total; }
 export function estimateCups(state, info = today(state)) {
   let total = 0;
   for (const key of openStands(state)) total += estimateStand(state, key, info);
@@ -538,14 +660,22 @@ function normCdf(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)); const d = 0.3
 // Buy enough for N cups with the cheapest pack mix (greedy: big packs first while they fit, else smallest).
 export function stockFor(state, cups, info = today(state)) {
   const cpp = cupsPerPitcher(state);
-  const need = {
-    lemons: Math.ceil(cups / cpp) * state.recipe.lemons,
-    sugar: Math.ceil(cups / cpp) * state.recipe.sugar,
-    ice: cups * state.recipe.ice,
-    cups,
-  };
+  // split the cups across the menu the way today's customers are expected to order
+  const mix = {}; let tot = 0;
+  for (const key of openStands(state)) { const e = estimateStandMix(state, key, info); for (const d in e.mix) { mix[d] = (mix[d] || 0) + e.mix[d]; tot += e.mix[d]; } }
+  const m = menu(state);
+  const need = { ice: 0, cups };
+  for (const d of m) {
+    const share = tot > 0 ? (mix[d] || 0) / tot : 1 / m.length;
+    const dc = Math.ceil(cups * share);
+    if (dc <= 0) continue;
+    const rc = recipeOf(state, d);
+    for (const k of DRINKS[d].ings) need[k] = (need[k] || 0) + Math.ceil(dc / cpp) * rc[k];
+    need.ice += dc * rc.ice;
+  }
   const bought = [];
   for (const k of SUPPLY_KEYS) {
+    if (!need[k]) continue;
     let missing = need[k] - state.inv[k];
     const packs = SUPPLIES[k].packs;
     let guard = 0;
@@ -570,6 +700,10 @@ export function tipFor(state) {
     pricey: 'Lots of people said "Too pricey". Lower the price, or wait for a hotter day.',
     soldout: 'You sold out! Buy more supplies (check lemons, sugar, cups and ice).',
     line: 'The line was too long. A helper or a Second Tap serves people faster.',
+    fruity: 'Too much strawberry: use fewer strawberries in the pink lemonade.',
+    bland: '"Where\'s the strawberry?": add strawberries to the pink lemonade.',
+    bitter: 'Too bitter: fewer tea bags or a little more sugar in the iced tea.',
+    plain: 'Iced tea needs sugar: add a scoop or two.',
     rival: 'Customers went to the rival. Match their price, or win them back with a better reputation.',
     sour: 'Too sour: add sugar or use fewer lemons.',
     sweet: 'Too sweet: use less sugar or more lemons.',

@@ -7,8 +7,8 @@ const page = await (await browser.newContext({ viewport: { width: 375, height: 8
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url);
-// two pitchers' worth on a hot day: sells out around midday
-await page.evaluate(() => localStorage.setItem('lemonade-stand:save', JSON.stringify({ mode: 'season', seed: 3, day: 1, cash: 30, inv: { lemons: 10, sugar: 8, ice: 100, cups: 20 } })));
+// one pitcher: sells out before closing
+await page.evaluate(() => localStorage.setItem('lemonade-stand:save', JSON.stringify({ mode: 'season', seed: 3, day: 1, cash: 30, inv: { lemons: 5, sugar: 4, ice: 100, cups: 10 } })));
 await page.reload();
 await page.tap('#tContinue');
 await page.tap('#btnOpen');

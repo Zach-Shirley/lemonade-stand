@@ -100,3 +100,21 @@ test('sold-out time is recorded', () => {
   assert.equal(summary.cups, 10);
   assert.ok(summary.soldOutAt > 0 && summary.soldOutAt < 1);
 });
+
+test('the drink menu pays and every drink sells', () => {
+  const med = (opts) => { const c = []; for (let i = 1; i <= 60; i++) { const s = newGame('season', i * 7331); for (let d = 0; d < 30; d++) { smartTurn(s, opts); runDay(s); } c.push(s.cash); } c.sort((a, b) => a - b); return c[30]; };
+  const plain = med({ drinks: false }), full = med({});
+  assert.ok(full > plain * 1.05, `full menu ${full} vs lemonade only ${plain}`);
+  const s = newGame('endless', 3); s.cash = 2000;
+  for (let d = 0; d < 20; d++) { smartTurn(s); runDay(s); }
+  const pd = s.lastResult.perDrink;
+  assert.ok(pd.pink.cups > 0 && pd.tea.cups > 0 && pd.classic.cups > 0);
+});
+
+test('saves from before the menu get the new drinks, locked', () => {
+  const m = migrate({ mode: 'season', seed: 2, day: 5, cash: 80, recipe: { lemons: 6, sugar: 4, ice: 3, price: 1.1 }, inv: { lemons: 4 } });
+  assert.equal(m.drinks.pink.owned, false); assert.equal(m.inv.berries, 0);
+  assert.equal(m.recipe.lemons, 6);
+  stockFor(m, 20); runDay(m);
+  assert.deepEqual(Object.keys(m.lastResult.perDrink), ['classic']);
+});

@@ -1,6 +1,6 @@
 // Simulated players used by tools/balance.mjs and the tests.
 import {
-  estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
+  buyDrink, estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
   LOCATIONS, LOCATION_KEYS, EQUIPMENT, costPerCup, heatOf, SEASON_DAYS, expectedTraffic, WEATHER, dailyCosts, HELPER_WAGE,
 } from './sim.js';
 
@@ -42,6 +42,10 @@ export function smartTurn(s, opts = {}) {
   if (daysLeft > 6) {
     const eqOrder = ['sign', 'radio', 'cooler', 'umbrella', 'juicer', 'tap', 'fridge'];
     const plan = [['equip', 'sign'], ['equip', 'radio'], ['loc', 'park'], ['equip', 'cooler'], ['equip', 'umbrella'], ['equip', 'juicer'], ['loc', 'beach'], ['equip', 'tap'], ['equip', 'fridge'], ['loc', 'stadium'], ['equip', 'neon'], ['equip', 'icemaker'], ['loc', 'mall'], ['loc', 'airport']];
+    if (opts.drinks !== false) {
+      if (s.day >= 4 && s.cash - 150 > buffer) buyDrink(s, 'pink');
+      if (s.owned.park && s.cash - 300 > buffer) buyDrink(s, 'tea');
+    }
     for (const [kind, key] of plan) {
       const owned = kind === 'loc' ? s.owned[key] : s.equip[key];
       if (owned) continue;
@@ -75,6 +79,10 @@ export function smartTurn(s, opts = {}) {
   }
   for (const k of owned) bestPrice(s, info, k);
   s.recipe.price = s.stands[s.here].price;
+  // other drinks: ideal recipes, priced relative to lemonade by what customers will pay for them
+  s.drinks.pink.ice = s.drinks.tea.ice = s.recipe.ice;
+  s.drinks.pink.price = Math.round(s.recipe.price * 1.25 * 20) / 20;
+  s.drinks.tea.price = Math.round(s.recipe.price * 0.95 * 20) / 20;
   // stay solvent: close the weakest extra stands until supplies, rent and wages fit in the cash we have
   const cpc = costPerCup(s, info.prices);
   for (let guard = 0; guard < 6; guard++) {

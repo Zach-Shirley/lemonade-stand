@@ -1,5 +1,5 @@
 // Canvas street scene: the stand, the weather and customers walking by.
-import { REASONS, LOCATIONS } from './sim.js';
+import { REASONS, LOCATIONS, DRINKS } from './sim.js';
 
 const SKINS = ['#f5d0b0', '#e8b48c', '#c98b5e', '#a0673f', '#7a4a2a', '#5a3620'];
 const SHIRTS = ['#ff6b6b', '#5ec8ff', '#5fd068', '#ffd23f', '#b07cff', '#ff9f43', '#ff7ac6', '#3fd1c4', '#ffffff', '#4a6cff'];
@@ -8,7 +8,7 @@ const HAIR = ['#2a1a10', '#5a3a1a', '#d9a441', '#1a1a1a', '#a33', '#888'];
 export function createScene(canvas) {
   const g = canvas.getContext('2d');
   let W = 300, H = 200, dpr = 1, k = 1;
-  let loc = 'corner', weather = 'sunny', temp = 80, price = 1, gameday = false, event = null, clock = 0, rival = null, soldOut = false;
+  let loc = 'corner', weather = 'sunny', temp = 80, price = 1, gameday = false, event = null, clock = 0, rival = null, soldOut = false, menuList = ['classic'];
   let walkers = [], drops = [], flash = 0, coins = [];
   let seedN = 1;
   const rnd = () => { seedN = (seedN * 16807) % 2147483647; return seedN / 2147483647; };
@@ -22,7 +22,7 @@ export function createScene(canvas) {
   }
 
   function setup(o) {
-    loc = o.loc; weather = o.weather; temp = o.temp; price = o.price; gameday = o.gameday; event = o.event; rival = o.rival || null; soldOut = !!o.soldOut;
+    loc = o.loc; weather = o.weather; temp = o.temp; price = o.price; gameday = o.gameday; event = o.event; rival = o.rival || null; soldOut = !!o.soldOut; menuList = o.menu || ['classic'];
     walkers = []; coins = [];
     drops = [];
     const n = weather === 'storm' ? 140 : weather === 'rain' ? 80 : 0;
@@ -197,6 +197,10 @@ export function createScene(canvas) {
     // pitcher
     g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(cx + w / 2 - 34, gy - h - 26, 18, 20);
     if (!soldOut) { g.fillStyle = '#ffe14d'; g.fillRect(cx + w / 2 - 32, gy - h - 18, 14, 11); }
+    if (menuList.length > 1) {
+      g.font = '13px sans-serif'; g.textAlign = 'left';
+      menuList.forEach((d, i) => g.fillText(DRINKS[d].icon, cx - w / 2 + 4 + i * 17, gy - h - 9));
+    }
     // sign
     g.fillStyle = '#fff8e6'; roundRect(cx - 44, gy - h + 8, 88, 28, 6); g.fill();
     g.fillStyle = '#3a2600'; g.font = 'bold 11px sans-serif'; g.textAlign = 'center';
@@ -215,12 +219,13 @@ export function createScene(canvas) {
   function rivalStand() {
     if (!rival) return;
     g.save(); g.translate(W - 46 * k, H * 0.74); g.scale(k * 0.75, k * 0.75);
-    g.fillStyle = '#555'; g.fillRect(-36, -86, 4, 40); g.fillRect(32, -86, 4, 40);
+    g.fillStyle = '#555'; g.fillRect(-36, -150, 4, 104); g.fillRect(32, -150, 4, 104);
     for (let i = 0; i < 5; i++) { g.fillStyle = i % 2 ? '#e8f4ff' : '#3a7bd5'; g.fillRect(-42 + i * 17, -96, 17, 14); }
     g.fillStyle = '#6b7c93'; g.fillRect(-40, -46, 80, 46);
-    g.fillStyle = '#fff'; roundRect(-36, -40, 72, 28, 5); g.fill();
-    g.fillStyle = '#1d3d6b'; g.font = 'bold 9px sans-serif'; g.textAlign = 'center';
-    g.fillText(rival.name.toUpperCase().slice(0, 14), 0, -29); g.fillStyle = '#c0392b'; g.font = 'bold 11px sans-serif'; g.fillText('$' + rival.price.toFixed(2), 0, -16);
+    // the name board sits high on the poles so the crowd never covers it
+    g.fillStyle = '#1d3d6b'; roundRect(-46, -168, 92, 36, 6); g.fill();
+    g.fillStyle = '#fff'; g.font = 'bold 10px sans-serif'; g.textAlign = 'center';
+    g.fillText(rival.name.toUpperCase().slice(0, 15), 0, -153); g.fillStyle = '#ffd23f'; g.font = 'bold 13px sans-serif'; g.fillText('$' + rival.price.toFixed(2), 0, -138);
     g.textAlign = 'left'; g.restore();
   }
 
@@ -239,7 +244,7 @@ export function createScene(canvas) {
     g.fillStyle = w.shirt; roundRect(x - 6 * s, y - 28 * s, 12 * s, 17 * s, 4 * s); g.fill();
     g.fillStyle = w.skin; g.beginPath(); g.arc(x, y - 33 * s, 6.5 * s, 0, 7); g.fill();
     g.fillStyle = w.hair; g.beginPath(); g.arc(x, y - 35 * s, 6.5 * s, Math.PI, 0); g.fill();
-    if (w.state === 'leave' && w.ev.paid) { g.fillStyle = '#ffe14d'; g.fillRect(x + w.dir * 7 * s - 2, y - 24 * s, 5, 8); g.fillStyle = '#fff'; g.fillRect(x + w.dir * 7 * s - 2, y - 26 * s, 5, 2); }
+    if (w.state === 'leave' && w.ev.paid) { g.fillStyle = (DRINKS[w.ev.drink] || DRINKS.classic).color; g.fillRect(x + w.dir * 7 * s - 2, y - 24 * s, 5, 8); g.fillStyle = '#fff'; g.fillRect(x + w.dir * 7 * s - 2, y - 26 * s, 5, 2); }
   }
 
   function bubble(w) {

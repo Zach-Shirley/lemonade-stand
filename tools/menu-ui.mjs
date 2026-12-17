@@ -1,0 +1,46 @@
+// Drink menu through the UI (muted, 375x812 touch): node tools/menu-ui.mjs [url] [outdir]
+import { chromium } from 'playwright';
+const url = process.argv[2] || 'http://127.0.0.1:5391/play/lemonade-stand/';
+const out = process.argv[3] || '.';
+const browser = await chromium.launch({ args: ['--mute-audio'] });
+const page = await (await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true })).newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+await page.goto(url);
+// a v1.2-era save (no drinks field) with some cash and the park
+await page.evaluate(() => localStorage.setItem('lemonade-stand:save', JSON.stringify({ mode: 'season', seed: 21, day: 9, cash: 700, rep: 70, owned: { corner: true, park: true }, stands: { corner: { open: true, helpers: 0, level: 1 }, park: { open: true, helpers: 1 } }, here: 'corner', equip: { sign: true } })));
+await page.reload();
+await page.tap('#tContinue');
+await page.tap('[data-tab="recipe"]');
+await page.tap('[data-drink="pink"]');
+await page.screenshot({ path: `${out}/menu-locked.png` });
+await page.tap('[data-buydrink="pink"]');
+await page.tap('[data-drink="tea"]');
+await page.tap('[data-buydrink="tea"]');
+await page.tap('[data-step="tea:sugar:1"]');
+await page.screenshot({ path: `${out}/menu-tea.png` });
+await page.tap('[data-drink="pink"]');
+await page.screenshot({ path: `${out}/menu-pink.png` });
+await page.tap('[data-tab="supplies"]');
+await page.screenshot({ path: `${out}/menu-supplies.png` });
+await page.tap('#stockBtn');
+const inv = await page.evaluate(() => __lemonade.state.inv);
+console.log('stocked:', inv);
+await page.tap('#btnOpen');
+await page.waitForTimeout(9000);
+await page.screenshot({ path: `${out}/menu-day.png` });
+await page.evaluate(() => document.querySelector('#modal').hidden && document.querySelector('#btnSkip').click());
+await page.waitForSelector('#btnNext');
+await page.screenshot({ path: `${out}/menu-results.png` });
+console.log('per drink:', await page.evaluate(() => __lemonade.state.lastResult.perDrink));
+await page.tap('#btnNext');
+// turning a drink off
+await page.tap('[data-tab="recipe"]');
+await page.tap('[data-drink="tea"]');
+await page.tap('[data-menu="tea"]');
+console.log('menu after turning tea off:', await page.evaluate(() => ['classic', 'pink', 'tea'].filter((d) => d === 'classic' ? __lemonade.state.recipe.on !== false : __lemonade.state.drinks[d].owned && __lemonade.state.drinks[d].on !== false)));
+await page.reload(); await page.tap('#tContinue');
+console.log('after reload, drinks saved:', await page.evaluate(() => ({ pink: __lemonade.state.drinks.pink.owned, tea: __lemonade.state.drinks.tea.on })));
+await browser.close();
+console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no console errors');

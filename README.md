@@ -10,6 +10,7 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 
 - **Supplies.** Prices drift every day; bigger packs are cheaper per unit. Ice melts overnight and 20% of lemons spoil (a cooler and a fridge help). "Stock up" buys about the right amount for the forecast.
 - **Recipe.** Lemons and sugar per pitcher (10 cups, 13 with a juicer) and ice per cup. Most people like about 5 lemons to 4 sugar; hot days want more ice.
+- **Menu.** Add 🍓 Pink Lemonade (lemons, sugar, strawberries; $150) and 🧋 Iced Tea (tea bags and sugar; $300) in the Recipe tab, each with its own recipe, price and taste complaints ("Where's the strawberry?", "Too bitter", "Needs sugar"). Every passerby has a favorite drink: families at the park, corner and boardwalk lean pink; shoppers, travelers and fans lean iced tea, more so on cool days. People who find their favorite stop more often and pay more. Lemonade stays everyone's fallback. Strawberries spoil fast.
 - **Price.** Heat, a rich crowd and a good reputation let you charge more.
 - **Stands.** Street Corner (free), City Park, Boardwalk, Stadium Gate, and two indoor spots, Mall Food Court and Airport Terminal, where rain brings people in. You work one stand; every other open stand needs a helper. Extra helpers serve faster. Each stand can set its own price and be upgraded five times, from a folding table to a lemonade café.
 - **Rival stands.** From day 6, a competitor sometimes sets up at one of your spots with its own price and reputation and pulls customers away ("Went to the rival"). Outsell it for a few days and it gives up: you win +10% loyal customers at that spot for good (up to five times) and a reputation bump. Otherwise its lease runs out after a week. In endless, rivals come more often and get cheaper and better liked over time.
@@ -17,8 +18,8 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 - **Money trouble.** You can't open if you can't cover today's rent and wages. If you can't afford supplies at all, your family lends you $40, repaid from half of each profitable day; anything still owed counts against your season score.
 - **Equipment.** Chalk sign, weather radio, cooler, shade umbrella, juicer, second tap, fridge, neon sign, ice machine.
 - **Events.** Heatwaves, marathons, boardwalk festivals, street parades, stadium game days, lemon gluts and sugar shortages.
-- **Season:** 30 days with bronze, silver and gold cash targets and a score table. **Endless summer** never ends and the town keeps growing.
-- 33 achievements. Saves survive reloads.
+- **Season:** 30 days with bronze, silver and gold cash targets ($1,200 / $2,400 / $4,000) and a score table. **Endless summer** never ends and the town keeps growing.
+- 36 achievements. Saves survive reloads.
 - Keys: Enter opens / next day, Space pauses, 1/2/4 speed, M mutes.
 
 ## Balance
@@ -27,15 +28,17 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 
 | Player | What it does | Median final cash |
 |---|---|---|
-| Naive | Fixed recipe, $1 a cup, stocks 40 cups, never grows | about $620 |
-| Casual | "Stock up", ice by temperature, $1 a cup, never grows | about $960 |
-| Smart | Recipe and price tuned to the forecast, grows stands, staff and equipment | about $1,750 |
+| Naive | Fixed recipe, $1 a cup, stocks 40 cups, never grows | about $520 |
+| Casual | "Stock up", ice by temperature, $1 a cup, never grows | about $990 |
+| Smart | Recipe and price tuned to the forecast, full drink menu, grows stands, staff and equipment | about $2,130 |
 
-Targets: bronze $1,200, silver $2,200, gold $3,500. Naive play never medals; the smart bot medals in about 4 of 5 seasons and rarely reaches gold.
+Targets: bronze $1,200, silver $2,400, gold $4,000. Naive play never medals; the smart bot medals in about 9 of 10 seasons, silver or better about a third of the time, gold about 5%.
 
 Long arc (`node tools/arc.mjs`, smart bot in endless, median day): park 11, boardwalk 20, stadium 31, all equipment 39, first café 39, mall 53, airport 87, $10k cash 79, $100k cash about 200. At roughly a minute a day that is well over two hours of goals.
 
 Rivals (`node tools/rivals.mjs`, 20 endless runs of 100 days): a player who ignores them drives off 34% and ends with about half the cash of the smart bot. Pricing against them drives off 93%; pricing as if they weren't there drives off 63%. Both end within a few percent on cash over 100 days, so fighting trades margin now for loyal customers later.
+
+Menu (`node tools/menu.mjs`): the smart bot with the full menu vs lemonade only ends seasons about 12% higher at the median ($2,120 vs $1,900) and 100 endless days about 38% higher; cups split roughly a third each across the three drinks.
 
 ## Development
 
