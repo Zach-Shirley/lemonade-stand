@@ -21,7 +21,7 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 - **Money trouble.** You can't open if you can't cover today's rent and wages. If you can't afford supplies at all, your family lends you $40, repaid from half of each profitable day; anything still owed counts against your season score.
 - **Equipment.** Chalk sign, weather radio, cooler, shade umbrella, juicer, second tap, fridge, neon sign, ice machine.
 - **Events.** Heatwaves, marathons, boardwalk festivals, street parades, stadium game days, lemon gluts and sugar shortages.
-- **Season:** 30 days with bronze, silver and gold cash targets ($1,200 / $2,400 / $4,000) and a score table. **Endless summer** never ends and the town keeps growing.
+- **Season:** 30 days with bronze, silver and gold cash targets ($1,200 / $2,400 / $5,000) and a score table. **Endless summer** never ends and the town keeps growing.
 - 36 achievements. Saves survive reloads.
 - Keys: Enter opens / next day, Space pauses, 1/2/4 speed, M mutes.
 
@@ -35,7 +35,7 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 | Casual | "Stock up", ice by temperature, $1 a cup, never grows | about $990 |
 | Smart | Recipe and price tuned to the forecast, full drink menu, grows stands, staff and equipment | about $2,130 |
 
-Targets: bronze $1,200, silver $2,400, gold $4,000. Naive play never medals; with drinks, cookies, staff picks and city events the smart bot medals in about 94% of seasons, silver or better 44%, gold 17%.
+Targets: bronze $1,200, silver $2,400, gold $5,000. Naive play never medals and casual play reaches bronze about 1 time in 8; with drinks, cookies, staff picks and city events the smart bot medals in 95% of seasons, silver or better 47%, gold 6%.
 
 Long arc (`node tools/arc.mjs 6 160`, smart bot in endless with the full menu, cookies, staff picks and city events, median day): park 14, boardwalk 23, stadium 32, all equipment 33, first café 38, mall 46, airport 65, $10k cash 62, $100k cash 132. At roughly a minute a day that is well over two hours of goals.
 

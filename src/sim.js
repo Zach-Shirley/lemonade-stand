@@ -193,10 +193,13 @@ export function standMods(state, key) {
 export function applicants(state, key) {
   const li = LOCATION_KEYS.indexOf(key);
   const out = [];
-  const weights = [['steady', 3], ['rookie', 2], ['speedy', 2], ['charmer', 2], ['seller', 2]];
+  let weights = [['steady', 3], ['rookie', 2], ['speedy', 2], ['charmer', 2], ['seller', 2]];
   for (let i = 0; i < 3; i++) {
-    let roll = hash(state.seed, state.day * 16 + li, 70 + i) * 11, trait = 'steady';
+    // three different traits each day: draw without replacement
+    const tot = weights.reduce((a, [, w]) => a + w, 0);
+    let roll = hash(state.seed, state.day * 16 + li, 70 + i) * tot, trait = weights[weights.length - 1][0];
     for (const [t, w] of weights) { if (roll < w) { trait = t; break; } roll -= w; }
+    weights = weights.filter(([t]) => t !== trait);
     const name = STAFF_NAMES[Math.floor(hash(state.seed, state.day * 16 + li, 80 + i) * STAFF_NAMES.length)];
     out.push({ name, trait });
   }
@@ -341,7 +344,7 @@ export function newGame(mode = 'season', seed = (Math.random() * 2 ** 31) | 0) {
   return {
     v: SAVE_VERSION, mode, seed, day: 1, cash: START_CASH, rep: 40,
     inv: { lemons: 0, sugar: 0, ice: 0, cups: 0, berries: 0, tea: 0, cookies: 0 },
-    recipe: { lemons: 5, sugar: 4, ice: 4, price: 1.0, on: true },
+    recipe: { lemons: 5, sugar: 4, ice: 4, price: 0.9, on: true },
     drinks: { pink: { ...DRINK_DEFAULTS.pink }, tea: { ...DRINK_DEFAULTS.tea } },
     cookies: { ...COOKIE_DEFAULTS },
     owned: { corner: true },
@@ -781,7 +784,7 @@ export function starterCost(state, info = today(state)) {
   for (const k of Object.keys(need)) if (state.inv[k] < need[k]) c += packPrice(info.prices, k, 0);
   return round2(c);
 }
-export const TARGETS = { bronze: 1200, silver: 2400, gold: 4000 };
+export const TARGETS = { bronze: 1200, silver: 2400, gold: 5000 };
 export function medalFor(cash) {
   return cash >= TARGETS.gold ? 'gold' : cash >= TARGETS.silver ? 'silver' : cash >= TARGETS.bronze ? 'bronze' : null;
 }
@@ -873,10 +876,33 @@ export function stockFor(state, cups, info = today(state)) {
 // Short morning tip that reacts to the last day.
 export function tipFor(state) {
   const R = state.lastResult;
-  if (!R) return 'Buy lemons, sugar, ice and cups, then open the stand. "Stock up" buys about the right amount for today\'s forecast.';
+  if (!R) return 'Tap "Stock up" to buy about the right supplies for today, then open the stand. The recipe starts out balanced. Watch what customers say: lots of "Too pricey" means lower the price.';
   const t = R.tally;
-  const worst = Object.entries(t).filter(([k]) => !REASONS[k].good).sort((a, b) => b[1] - a[1])[0];
-  if (!worst || worst[1] < 3) return 'Customers were happy yesterday. Try nudging the price up a little.';
+  // taste complaints come in opposite pairs, and every customer's taste differs a little. Only a lopsided
+  // pair is worth acting on; an even split means the recipe sits in the middle where it should.
+  const OPP = { sour: 'sweet', sweet: 'sour', strong: 'watery', watery: 'strong', icy: 'warm', warm: 'icy', fruity: 'bland', bland: 'fruity', bitter: 'watery', plain: 'sweet' };
+  const bought = Math.max(1, R.cups);
+  const stopped = Math.max(1, Object.values(t).reduce((x, y) => x + y, 0));
+  let mixed = false;
+  const real = Object.entries(t).filter(([k, v]) => {
+    if (REASONS[k].good) return false;
+    // at a profitable price some people always say no; only a big share means it's too high
+    if (k === 'pricey') return v >= stopped * 0.4;
+    if (!isTasteFlaw(k)) return true;
+    const opp = t[OPP[k]] || 0;
+    const counts = v >= 5 && v >= bought * 0.2 && v >= 2 * opp;
+    if (!counts && v >= 3) mixed = true;
+    return counts;
+  });
+  const worst = real.sort((a, b) => b[1] - a[1])[0];
+  if (!worst || worst[1] < 3) {
+    if (mixed) return 'A few taste complaints both ways (like "too sour" and "too sweet") are normal: everyone\'s taste is a little different. Your recipe is close; keep it.';
+    // a newcomer sitting on cash: point at the next way to grow
+    const next = LOCATION_KEYS.find((k) => !state.owned[k]);
+    if (next && state.owned && state.cash >= LOCATIONS[next].cost + 80 && (state.mode !== 'season' || state.day <= SEASON_DAYS - 6)) return `You have enough for the ${LOCATIONS[next].name} (${'$' + LOCATIONS[next].cost}). A second stand with a helper is how a season reaches a medal: see the Stands tab.`;
+    if (t.pricey >= stopped * 0.2) return 'Some people found it pricey, most paid. That\'s about the right price for that weather: charge more on hot days, less on cool ones.';
+    return 'Customers were happy yesterday. Try nudging the price up a little.';
+  }
   const map = {
     pricey: 'Lots of people said "Too pricey". Lower the price, or wait for a hotter day.',
     soldout: 'You sold out! Buy more supplies (check lemons, sugar, cups and ice).',
