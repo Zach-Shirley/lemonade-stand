@@ -118,3 +118,16 @@ test('saves from before the menu get the new drinks, locked', () => {
   stockFor(m, 20); runDay(m);
   assert.deepEqual(Object.keys(m.lastResult.perDrink), ['classic']);
 });
+
+test('cups ready counts shared lemons once', async () => {
+  const { makeableInfo } = await import('../src/sim.js');
+  const s = newGame('season', 1);
+  s.drinks.pink.owned = s.drinks.pink.on = true;
+  // 9 lemons: enough for one lemonade pitcher (5) OR one pink pitcher (4), and then 4 left for a pink one
+  s.inv = { lemons: 9, sugar: 50, ice: 1000, cups: 1000, berries: 50, tea: 0 };
+  const m = makeableInfo(s);
+  assert.equal(m.cups, 20, 'one lemonade + one pink pitcher, not three');
+  assert.equal(m.short, 'lemons');
+  s.inv.cups = 7;
+  assert.deepEqual(makeableInfo(s), { cups: 7, short: 'cups' });
+});

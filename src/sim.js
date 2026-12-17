@@ -296,20 +296,35 @@ export function costPerCup(state, prices, recipe = state.recipe, d = 'classic') 
   return c;
 }
 export const drinkCost = (state, prices, d) => costPerCup(state, prices, recipeOf(state, d), d);
-// cups you could make right now (ingredients for different drinks counted separately, so a little optimistic)
-export function makeableCups(state) {
-  const cpp = cupsPerPitcher(state);
-  let pitcherCups = 0;
-  for (const d of menu(state)) {
-    const rc = recipeOf(state, d);
-    let n = Infinity;
-    for (const k of DRINKS[d].ings) if (rc[k] > 0) n = Math.min(n, Math.floor(state.inv[k] / rc[k]));
-    pitcherCups += (n === Infinity ? 0 : n) * cpp;
+// cups you could make right now from one shared inventory: pitchers are made in turn across the menu
+// (like a real day, where every drink draws on the same lemons and sugar), then each cup takes a cup and its ice.
+// Returns { cups, short } where short is the supply that runs out first.
+export function makeableInfo(state) {
+  const cpp = cupsPerPitcher(state), m = menu(state);
+  const inv = { ...state.inv };
+  const pool = []; // ice per cup for each cup poured
+  let made = true, short = null;
+  while (made && pool.length < 100000) {
+    made = false;
+    for (const d of m) {
+      const rc = recipeOf(state, d);
+      const lack = DRINKS[d].ings.find((k) => inv[k] < rc[k]);
+      if (lack) { short = short || lack; continue; }
+      DRINKS[d].ings.forEach((k) => (inv[k] -= rc[k]));
+      for (let i = 0; i < cpp; i++) pool.push(rc.ice);
+      made = true;
+    }
   }
-  const r0 = recipeOf(state, menu(state)[0]);
-  const iceCups = r0.ice ? Math.floor(state.inv.ice / r0.ice) : Infinity;
-  return Math.max(0, Math.min(pitcherCups, state.inv.cups, iceCups));
+  // pour in the order pitchers were made, round-robin, until cups or ice run out
+  let cups = 0;
+  for (const ice of pool) {
+    if (inv.cups <= 0) { short = 'cups'; break; }
+    if (inv.ice < ice) { short = 'ice'; break; }
+    inv.cups--; inv.ice -= ice; cups++;
+  }
+  return { cups, short: short || 'lemons' };
 }
+export function makeableCups(state) { return makeableInfo(state).cups; }
 
 // stands that will actually open, and staffing problems
 export function openStands(state) {
@@ -361,6 +376,7 @@ export function expectedTraffic(state, key, weather, temp, info) {
   t *= eventMult(info, key) * growth(state);
   return t;
 }
+
 
 export const REASONS = {
   yum:     { text: 'Delicious!', emoji: '😋', good: true },

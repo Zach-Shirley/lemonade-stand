@@ -1,7 +1,7 @@
 import {
   newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
   SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
-  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, drinkCost, drinkPriceAt, makeableCups, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
   STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
   takeLoan, worth, starterCost, LOAN,
   HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
@@ -184,15 +184,7 @@ function tabBtn(id, icon, label) {
 }
 
 function makeable(s = state) { return makeableCups(s); }
-function limiting() {
-  const inv = state.inv, cpp = cupsPerPitcher(state), m = menu(state);
-  const opts = [['cups', inv.cups]];
-  const r0 = recipeOf(state, m[0]);
-  if (r0.ice) opts.push(['ice', Math.floor(inv.ice / r0.ice)]);
-  for (const d of m) for (const k of DRINKS[d].ings) { const q = recipeOf(state, d)[k]; if (q) opts.push([k, Math.floor(inv[k] / q) * cpp * m.length]); }
-  opts.sort((a, b) => a[1] - b[1]);
-  return opts[0][0];
-}
+function limiting() { return makeableInfo(state).short; }
 function updateGoInfo(info = today(state)) {
   const m = makeable();
   const c = dailyCosts(state);
@@ -580,6 +572,7 @@ function showResults(R) {
     ${R.soldOutAt != null ? `<p class="sub" style="color:var(--orange)">🚫 Sold out at ${clockText(R.soldOutAt)}. ${R.tally.soldout} people left empty-handed.</p>` : ''}
     ${R.rival ? `<p class="sub">⚔️ ${esc(R.rival.name)} took ${R.rivalCups} customers at your ${LOCATIONS[R.rival.key].name}.</p>` : ''}
     ${R.rivalNews ? `<p class="sub" style="color:${R.rivalNews.kind === 'beaten' ? 'var(--mint)' : 'var(--lemon)'}">${rivalNewsText(R.rivalNews)}</p>` : ''}
+    <p class="sub">📦 Left for tomorrow: ${SUPPLY_KEYS.filter((k) => state.inv[k] > 0 || ['lemons', 'sugar', 'ice', 'cups'].includes(k)).map((k) => `${SUPPLIES[k].icon} ${num(state.inv[k])}`).join(' · ')} (enough for about ${makeable()} cups)</p>
     <p class="sub">${R.spoiled ? `🍋 ${R.spoiled} lemons spoiled overnight. ` : ''}${R.berriesSpoiled ? `🍓 ${R.berriesSpoiled} strawberries went bad. ` : ''}${R.melted ? `🧊 ${R.melted} ice cubes melted.` : ''}</p>
     ${historyChart()}
     <div class="btns"><button class="btn primary" id="btnNext">${state.over ? 'See season results ▶' : 'Next morning ▶'}</button></div>
