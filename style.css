@@ -190,6 +190,8 @@ table.scores th { color: var(--dim); font-weight: 700; font-size: 12px; }
 .sub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; padding-top: 8px; border-top: 1px solid var(--line); }
 .st-btn.sm { width: 34px; height: 34px; font-size: 18px; }
 .tip.rival { background: #3a1a2a; border-color: #7a2a4a; color: #ffd0dc; }
+.crew-chip { background: rgba(255,255,255,.08); color: inherit; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.crew-chip small { color: var(--dim); }
 .drink-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 @media (max-width: 480px) { .drink-chips { grid-template-columns: repeat(2, 1fr); } }
 .drink-chip { padding: 9px 4px; border-radius: 12px; background: var(--card); font-weight: 800; font-size: 13px; white-space: nowrap; color: var(--dim); }

@@ -146,3 +146,21 @@ test('cookies sell beside drinks, go stale, and old saves start without them', a
   assert.ok(summary.cookies.stale > 0);
   assert.ok(sim.expectedCookies(s, 100) > 5);
 });
+
+test('hires with traits change speed, wages and sales; old helper counts still work', async () => {
+  const sim = await import('../src/sim.js');
+  const s = sim.newGame('season', 9); s.owned.park = true; s.stands.park = { open: true, helpers: 1, level: 0, price: null };
+  assert.equal(sim.serveRate(s, 'park'), 16); assert.equal(sim.dailyCosts(s).wages, 15);
+  const apps = sim.applicants(s, 'park'); assert.equal(apps.length, 3);
+  assert.deepEqual(apps, sim.applicants(s, 'park'), 'applicants are stable within a day');
+  assert.ok(sim.hire(s, 'park', { name: 'Kai', trait: 'speedy' }));
+  assert.equal(s.stands.park.helpers, 2); assert.equal(sim.dailyCosts(s).wages, 15 + 21);
+  assert.equal(sim.serveRate(s, 'park'), 5 + 11 + 18);
+  assert.ok(sim.letGo(s, 'park', 0)); assert.equal(s.stands.park.crew[0].name, 'Kai'); assert.equal(sim.serveRate(s, 'park'), 23);
+  const before = sim.estimateStand(s, 'park');
+  s.stands.park.crew = [{ name: 'Nia', trait: 'charmer' }];
+  assert.ok(sim.estimateStand(s, 'park') > before * 0.95);
+  const m = sim.migrate({ stands: { park: { open: true, helpers: 2, crew: [{ name: 'X', trait: 'wizard' }, null] } }, owned: { park: true } });
+  assert.deepEqual(m.stands.park.crew, [{ name: 'X', trait: 'steady' }]);
+  assert.equal(sim.crewAt(m, 'park').length, 2);
+});

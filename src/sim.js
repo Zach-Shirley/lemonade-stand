@@ -162,6 +162,61 @@ export const EQUIPMENT = {
 export const EQUIP_KEYS = Object.keys(EQUIPMENT);
 export const HELPER_WAGE = 15;
 
+// ---------- staff: hires with traits ----------
+// Each stand keeps a crew list; any helpers beyond it (old saves, the simple +/-) count as Steady.
+// speed = cups an hour that helper adds; stop/wtp/cookie multiply what happens at that stand.
+export const TRAITS = {
+  steady:  { name: 'Steady',   icon: '🙂', wage: 15, speed: 11, desc: 'Reliable all-rounder. Adds 11 cups an hour.' },
+  rookie:  { name: 'Rookie',   icon: '🐣', wage: 9,  speed: 7,  desc: 'Cheap but slow. Adds 7 cups an hour.' },
+  speedy:  { name: 'Speedy',   icon: '⚡', wage: 21, speed: 18, desc: 'Fast hands. Adds 18 cups an hour.' },
+  charmer: { name: 'Charmer',  icon: '😄', wage: 17, speed: 11, stop: 1.12, desc: 'Waves people over: 12% more stop at this stand. Adds 11 cups an hour.' },
+  seller:  { name: 'Upseller', icon: '💬', wage: 21, speed: 10, wtp: 1.05, cookie: 1.5, desc: 'Customers here pay 5% more and buy half again as many cookies.' },
+};
+export const TRAIT_KEYS = Object.keys(TRAITS);
+export const MAX_HELPERS = 3;
+const STAFF_NAMES = ['Ava', 'Ben', 'Cleo', 'Dev', 'Eli', 'Fay', 'Gus', 'Hana', 'Ivy', 'Jo', 'Kai', 'Lina', 'Milo', 'Nia', 'Omar', 'Pia', 'Quinn', 'Rosa', 'Sam', 'Tess', 'Uma', 'Vic', 'Wren', 'Yuki', 'Zed'];
+export function crewAt(state, key) {
+  const st = state.stands[key];
+  if (!st) return [];
+  const c = (st.crew || []).slice(0, st.helpers);
+  while (c.length < st.helpers) c.push({ name: 'Helper', trait: 'steady' });
+  return c;
+}
+export function standMods(state, key) {
+  const m = { stop: 1, wtp: 1, cookie: 1 };
+  for (const h of crewAt(state, key)) { const T = TRAITS[h.trait] || TRAITS.steady; m.stop *= T.stop || 1; m.wtp *= T.wtp || 1; m.cookie *= T.cookie || 1; }
+  return m;
+}
+// today's three applicants for a stand (deterministic per seed, day and spot)
+export function applicants(state, key) {
+  const li = LOCATION_KEYS.indexOf(key);
+  const out = [];
+  const weights = [['steady', 3], ['rookie', 2], ['speedy', 2], ['charmer', 2], ['seller', 2]];
+  for (let i = 0; i < 3; i++) {
+    let roll = hash(state.seed, state.day * 16 + li, 70 + i) * 11, trait = 'steady';
+    for (const [t, w] of weights) { if (roll < w) { trait = t; break; } roll -= w; }
+    const name = STAFF_NAMES[Math.floor(hash(state.seed, state.day * 16 + li, 80 + i) * STAFF_NAMES.length)];
+    out.push({ name, trait });
+  }
+  return out;
+}
+export function hire(state, key, who) {
+  const st = state.stands[key];
+  if (!st || st.helpers >= MAX_HELPERS) return false;
+  st.crew = crewAt(state, key);
+  st.crew.push({ name: who.name, trait: who.trait });
+  st.helpers = st.crew.length;
+  return true;
+}
+export function letGo(state, key, i) {
+  const st = state.stands[key];
+  if (!st || i < 0 || i >= st.helpers) return false;
+  st.crew = crewAt(state, key);
+  st.crew.splice(i, 1);
+  st.helpers = st.crew.length;
+  return true;
+}
+
 export const WEATHER = {
   sunny:  { name: 'Sunny',         icon: '☀️', traffic: 1.0,  stop: 1.0 },
   partly: { name: 'Partly cloudy', icon: '⛅', traffic: 0.9,  stop: 0.95 },
@@ -280,6 +335,7 @@ export function migrate(s) {
   out.debt = +s.debt || 0;
   out.rival = s.rival && LOCATIONS[s.rival.key] ? s.rival : null;
   for (const k of Object.keys(out.stands)) out.stands[k] = { open: false, helpers: 0, level: 0, price: null, ...out.stands[k] };
+  for (const st of Object.values(out.stands)) if (Array.isArray(st.crew)) st.crew = st.crew.filter((c) => c && typeof c === 'object').map((c) => ({ name: String(c.name || 'Helper').slice(0, 20), trait: TRAITS[c.trait] ? c.trait : 'steady' }));
   if (!out.owned[out.here]) out.here = 'corner';
   out.v = SAVE_VERSION;
   return out;
@@ -370,15 +426,17 @@ export function dailyCosts(state) {
     if (!state.owned[k] || !state.stands[k]) continue;
     const st = state.stands[k];
     const opened = st.open && (k === state.here || st.helpers > 0);
-    if (opened) { rent += LOCATIONS[k].rent; wages += st.helpers * HELPER_WAGE; }
+    if (opened) { rent += LOCATIONS[k].rent; for (const h of crewAt(state, k)) wages += (TRAITS[h.trait] || TRAITS.steady).wage; }
   }
   rent = Math.round(rent * growth(state));
   return { rent, wages, total: rent + wages };
 }
 export function serveRate(state, key) {
   const st = state.stands[key];
-  const people = (key === state.here ? 1 : 0) + st.helpers;
-  let r = 16 + Math.max(0, people - 1) * 11;
+  // you serve 16 an hour; a helper running a stand alone gets +5 for having the counter to themselves
+  let r = key === state.here ? 16 : 5;
+  for (const h of crewAt(state, key)) r += (TRAITS[h.trait] || TRAITS.steady).speed;
+  if (key !== state.here && !st.helpers) r = 16;
   if (state.equip.tap) r *= 1.6;
   r *= 1 + 0.2 * (st.level || 0);
   return r; // cups per hour
@@ -504,6 +562,7 @@ export function runDay(state) {
   let satSum = 0, buyers = 0, stoppers = 0, cupsSold = 0, revenue = 0;
   const shade = state.equip.umbrella && (weather === 'sunny' || weather === 'partly') ? 1.15 : 1;
   const repBoost = 0.85 + state.rep / 330;
+  const mods = {}; stands.forEach((k) => (mods[k] = standMods(state, k)));
 
   let rivalCups = 0, soldOutAt = null;
   const rivalBefore = state.rival ? { ...state.rival } : null;
@@ -518,11 +577,11 @@ export function runDay(state) {
     const thirst = r();
     const h = heatAt(p.key, heat);
     const jar = snacks && inv.cookies > 0 ? 1 + 0.15 * (1 - Math.min(1, h)) : 1;
-    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade) * fit.stop * jar, 0.04, 0.95);
+    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade) * fit.stop * jar * mods[p.key].stop, 0.04, 0.95);
     if (r() > stopP) { events.push({ t: p.t, key: p.key, kind: 'pass' }); continue; }
     stoppers++;
     const price = dPrices[p.key][drink];
-    const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * fit.wtp * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
+    const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * fit.wtp * mods[p.key].wtp * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
     let reason, cookie = false;
     const rv = state.rival && state.rival.key === p.key ? state.rival : null;
     if (rv && r() < rivalPull(state, price)) { reason = 'rival'; rivalCups++; }
@@ -548,9 +607,9 @@ export function runDay(state) {
           satSum += sat; buyers++;
           reason = sat >= 0.8 ? 'yum' : sat >= 0.62 ? 'good' : taste >= 0.6 ? 'ok' : flaw;
           // a cookie on the side?
-          if (snacks && r() < cookieAppetite(p.t, h, info, p.key)) {
+          if (snacks && r() < cookieAppetite(p.t, h, info, p.key) * mods[p.key].cookie) {
             const cp = cPrices[p.key];
-            if (cp <= cookieWtpMed(p.wealth, state.rep) * Math.exp(gauss(r) * 0.25)) {
+            if (cp <= cookieWtpMed(p.wealth, state.rep) * mods[p.key].wtp * Math.exp(gauss(r) * 0.25)) {
               if (inv.cookies > 0) {
                 inv.cookies--; cookies.sold++; cookies.revenue += cp; revenue += cp; perStand[p.key].revenue += cp; cookie = true;
               } else cookies.missed++;
@@ -693,8 +752,9 @@ export function estimateStandMix(state, key, info = today(state)) {
   const f = shownForecast(state, info);
   const h = heatAt(key, heatOf(f.temp));
   const n = expectedTraffic(state, key, f.weather, f.temp, info);
-  const stop0 = clamp((0.18 + 0.55 * 0.5 * (0.4 + h) + state.rep / 500) * wx(key, f.weather).stop, 0.04, 0.95);
-  const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * h) * (0.85 + state.rep / 330);
+  const md = standMods(state, key);
+  const stop0 = clamp((0.18 + 0.55 * 0.5 * (0.4 + h) + state.rep / 500) * wx(key, f.weather).stop * md.stop, 0.04, 0.95);
+  const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * h) * (0.85 + state.rep / 330) * md.wtp;
   const m = menu(state), wts = drinkWeights(key, f.temp);
   const wsum = wts.classic + wts.pink + wts.tea;
   const mix = {}; m.forEach((d) => (mix[d] = 0));
@@ -730,8 +790,9 @@ export function expectedCookies(state, cups, info = today(state)) {
   for (const key of ks) {
     const e = estimateStand(state, key, info) + 1e-6;
     const h = heatAt(key, heatOf(f.temp));
-    const accept = 1 - normCdf(Math.log(cookiePriceAt(state, key) / cookieWtpMed(LOCATIONS[key].wealth, state.rep)) / 0.25);
-    rate += e * cookieAppetite(0.5, h, info, key) * 0.85 * accept; w += e;
+    const md = standMods(state, key);
+    const accept = 1 - normCdf(Math.log(cookiePriceAt(state, key) / (cookieWtpMed(LOCATIONS[key].wealth, state.rep) * md.wtp)) / 0.25);
+    rate += e * cookieAppetite(0.5, h, info, key) * 0.85 * md.cookie * accept; w += e;
   }
   return Math.ceil(cups * rate / w);
 }

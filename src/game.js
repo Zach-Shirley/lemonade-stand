@@ -1,7 +1,7 @@
 import {
   newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
   SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
-  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, TRAITS, crewAt, applicants, hire, letGo, MAX_HELPERS, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
   STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
   takeLoan, worth, starterCost, LOAN,
   HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
@@ -247,6 +247,8 @@ function recipeHtml(info) {
     const e = estimateStandMix(state, k, info);
     for (const dd in e.mix) { mix[dd] = (mix[dd] || 0) + e.mix[dd]; mixTot += e.mix[dd]; expProfit += e.mix[dd] * (drinkPriceAt(state, k, dd) - drinkCost(state, info.prices, dd)); }
   }
+  const expCookies = expectedCookies(state, Math.round(mixTot), info);
+  expProfit += expCookies * (state.cookies.price - info.prices.cookies);
   const overrides = openStands(state).some((k) => state.stands[k].price != null);
   const onMenu = menu(state).includes(d);
   let body = '';
@@ -273,7 +275,8 @@ function recipeHtml(info) {
     <div class="stat-line"><span>Cost per cup (today's prices)</span><b>${money(cost, true)}</b></div>
     <div class="stat-line"><span>Profit per cup</span><b class="${margin >= 0 ? 'pos' : 'neg'}">${money(margin, true)}</b></div>
     <div class="stat-line"><span>Expected sales today</span><b>~${Math.round(mixTot)} cups${Object.keys(mix).length > 1 ? ` (${Object.entries(mix).map(([k, v]) => `${DRINKS[k].icon} ${Math.round(v)}`).join(' ')})` : ''}</b></div>
-    <div class="stat-line"><span>Expected profit</span><b>~${money(expProfit)}</b></div>
+    ${expCookies ? `<div class="stat-line"><span>Expected cookie sales</span><b>~${expCookies} 🍪</b></div>` : ''}
+    <div class="stat-line"><span>Expected profit${expCookies ? ' (drinks + cookies)' : ''}</span><b>~${money(expProfit)}</b></div>
   </div>`;
 }
 function cookiesHtml(info) {
@@ -318,9 +321,10 @@ function standsHtml(info) {
       h += `<div class="loc-ctrl">
         <button class="toggle ${st.open ? 'on' : ''}" data-open="${k}">${st.open ? '✓ Open' : 'Closed'}</button>
         <button class="toggle ${here ? 'here' : ''}" data-here="${k}">${here ? '🧍 You work here' : 'Work here'}</button>
-        <span style="font-size:13px;color:var(--dim)">Helpers</span>
-        <button class="st-btn" style="width:34px;height:34px;font-size:18px" data-help="${k}:-1">−</button><b>${st.helpers}</b><button class="st-btn" style="width:34px;height:34px;font-size:18px" data-help="${k}:1">+</button>
-        <span style="font-size:12px;color:var(--dim)">${money(HELPER_WAGE)}/day each · serves ${Math.round(serveRate(state, k))}/hr</span>
+        <div class="sub-row crew"><span style="font-size:13px;color:var(--dim)">Helpers</span>
+          ${crewAt(state, k).map((c, i) => `<button class="crew-chip" data-fire="${k}:${i}" title="Let ${esc(c.name)} go">${TRAITS[c.trait].icon} ${esc(c.name)} · ${TRAITS[c.trait].name} <small>${money(TRAITS[c.trait].wage)}</small> ✕</button>`).join('')}
+          ${st.helpers < MAX_HELPERS ? `<button class="btn sm" data-hire="${k}">＋ Hire</button>` : ''}
+          <span style="font-size:12px;color:var(--dim);width:100%">Serves ${Math.round(serveRate(state, k))} cups/hr here</span></div>
         <div class="sub-row"><span style="font-size:13px;color:var(--dim)">${menu(state).length > 1 ? '🍋 Lemonade price here' : 'Price here'}</span>
           <button class="st-btn sm" data-sprice="${k}:-1">−</button><b>${money(priceAt(state, k), true)}</b><button class="st-btn sm" data-sprice="${k}:1">+</button>
           ${st.price != null ? `<button class="toggle" data-sreset="${k}">↺ Use recipe price</button>` : '<span style="font-size:12px;color:var(--dim)">(recipe price)</span>'}${menu(state).length > 1 && st.price != null ? '<span style="font-size:12px;color:var(--dim);width:100%">Other drinks scale with it.</span>' : ''}</div>
@@ -394,9 +398,10 @@ function bindPanel(info) {
   p.querySelectorAll('[data-here]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.here; state.here = k; state.stands[k].open = true; sfx.click(); refresh(info);
   }));
-  p.querySelectorAll('[data-help]').forEach((b) => (b.onclick = () => {
-    const [k, d] = b.dataset.help.split(':'); const st = state.stands[k];
-    st.helpers = Math.max(0, Math.min(3, st.helpers + +d)); sfx.click(); refresh(info);
+  p.querySelectorAll('[data-hire]').forEach((b) => (b.onclick = () => { sfx.click(); showHiring(b.dataset.hire, info); }));
+  p.querySelectorAll('[data-fire]').forEach((b) => (b.onclick = () => {
+    const [k, i] = b.dataset.fire.split(':'); const c = crewAt(state, k)[+i];
+    if (letGo(state, k, +i)) { sfx.click(); toast(`${c.name} has left the ${LOCATIONS[k].name}.`); refresh(info); }
   }));
   p.querySelectorAll('[data-sprice]').forEach((b) => (b.onclick = () => {
     const [k, d] = b.dataset.sprice.split(':'); const st = state.stands[k];
@@ -444,6 +449,24 @@ function tryOpen() {
   }
   sfx.open();
   startDay();
+}
+
+function showHiring(k, info) {
+  const st = state.stands[k], apps = applicants(state, k);
+  const hiredToday = new Set(crewAt(state, k).map((c) => c.name + c.trait));
+  modal.innerHTML = `<div class="sheet"><h2>Hire for the ${LOCATIONS[k].name}</h2>
+    <p class="sub">Today's applicants. New faces show up each morning. Wages are paid only on days the stand opens.</p>
+    ${apps.map((a, i) => { const T = TRAITS[a.trait]; const taken = hiredToday.has(a.name + a.trait); return `<div class="row-card eq"><div class="eq-icon">${T.icon}</div><div class="eq-main"><b>${esc(a.name)} · ${T.name}</b><p>${T.desc}</p></div>
+      ${taken ? '<span class="owned-tag">Hired ✓</span>' : `<button class="btn sm primary" data-app="${i}">Hire · ${money(T.wage)}/day</button>`}</div>`; }).join('')}
+    <p class="sub">${st.helpers} of ${MAX_HELPERS} helpers here. Tap a helper's name on the Stands tab to let them go.</p>
+    <div class="btns"><button class="btn" id="btnHireClose">Done</button></div></div>`;
+  modal.hidden = false;
+  modal.querySelectorAll('[data-app]').forEach((b) => (b.onclick = () => {
+    const a = apps[+b.dataset.app];
+    if (hire(state, k, a)) { st.open = true; sfx.achieve(); toast(`${TRAITS[a.trait].icon} ${a.name} joins the ${LOCATIONS[k].name}!`); }
+    modal.hidden = true; save(); refresh(info);
+  }));
+  $('#btnHireClose').onclick = () => { modal.hidden = true; sfx.click(); refresh(info); };
 }
 
 function offerLoan() {
@@ -717,6 +740,7 @@ function openHelp(fromMenu) {
     <p><b>Reputation</b> carries over. Happy customers bring more people and let you raise prices. Selling out or long lines hurt it.</p>
     <p><b>Supplies spoil.</b> Ice melts overnight and 20% of lemons go bad, unless you own a cooler or fridge.</p>
     <p><b>Grow.</b> Buy new spots (park, boardwalk, stadium). You work one stand; every other open stand needs a helper. Extra helpers serve faster.</p>
+    <p><b>Staff.</b> Tap ＋ Hire on a stand to meet today's applicants. Each has a trait: 🙂 Steady all-rounders, 🐣 cheap but slow Rookies, ⚡ Speedy hands for long lines, 😄 Charmers who wave more people over, and 💬 Upsellers who get a little more per cup and sell more cookies. Tap a helper to let them go.</p>
     <p><b>Events.</b> Heatwaves, marathons, festivals, parades and game days bring crowds to certain places. Glut and shortage days change supply prices.</p>
     <p><b>Season:</b> ${SEASON_DAYS} days. Finish with ${money(TARGETS.bronze)} for bronze, ${money(TARGETS.silver)} for silver and ${money(TARGETS.gold)} for gold. <b>Endless</b> never ends, and the town keeps growing.</p>
     <p><b>Keys:</b> Enter opens the stand or goes to the next day, Space pauses, 1/2/4 set speed, M mutes.</p>
