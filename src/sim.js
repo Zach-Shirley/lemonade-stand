@@ -179,7 +179,9 @@ export function crewAt(state, key) {
   const st = state.stands[key];
   if (!st) return [];
   const c = (st.crew || []).slice(0, st.helpers);
-  while (c.length < st.helpers) c.push({ name: 'Helper', trait: 'steady' });
+  // helpers added without a hire (old saves, auto-opened stands) are Steady, with a stable name
+  const li = LOCATION_KEYS.indexOf(key);
+  while (c.length < st.helpers) c.push({ name: STAFF_NAMES[Math.floor(hash(state.seed, li, 90 + c.length) * STAFF_NAMES.length)], trait: 'steady' });
   return c;
 }
 export function standMods(state, key) {
@@ -235,6 +237,44 @@ export const EVENTS = {
   sugarshort: { name: 'Sugar Shortage',    icon: '📉', desc: 'Sugar costs nearly double today.' },
 };
 
+// ---------- city-wide events: several days long, announced ahead ----------
+export const CITY_EVENTS = {
+  fair:       { name: 'Summer Fair',        icon: '🎪', len: 3, desc: 'The whole city is out: 30% more people at every outdoor stand.' },
+  tourists:   { name: 'Tourist Week',       icon: '🧳', len: 5, desc: 'Visitors with money to spend: people pay about 15% more everywhere.' },
+  roadworks:  { name: 'Roadworks',          icon: '🚧', len: 4, desc: 'The street is dug up: 45% fewer people at one spot.' },
+  convention: { name: 'Convention in Town', icon: '🏨', len: 3, desc: 'Crowds of visitors: 50% more people at the mall and the airport, 10% more elsewhere.' },
+};
+const CITY_KEYS = Object.keys(CITY_EVENTS);
+const ROADWORK_SPOTS = ['corner', 'park', 'beach', 'stadium'];
+export const CITY_NOTICE = 4; // days of warning
+// one chance per 12-day block from day 6
+function cityBlock(seed, b) {
+  if (hash(seed, b, 60) > 0.8) return null;
+  const key = CITY_KEYS[Math.floor(hash(seed, b, 61) * CITY_KEYS.length)];
+  const len = CITY_EVENTS[key].len;
+  const start = 6 + b * 12 + 2 + Math.floor(hash(seed, b, 62) * (12 - len - 2));
+  const spot = key === 'roadworks' ? ROADWORK_SPOTS[Math.floor(hash(seed, b, 63) * ROADWORK_SPOTS.length)] : null;
+  return { key, spot, start, end: start + len - 1 };
+}
+export function cityOn(seed, day) {
+  if (day < 6) return null;
+  const c = cityBlock(seed, Math.floor((day - 6) / 12));
+  return c && day >= c.start && day <= c.end ? { ...c, dayOf: day - c.start + 1 } : null;
+}
+// the next city event starting within the notice window (not one already running)
+export function cityAhead(seed, day) {
+  for (let d = day + 1; d <= day + CITY_NOTICE; d++) { const c = cityOn(seed, d); if (c && c.start === d) return { ...c, inDays: d - day }; }
+  return null;
+}
+export function cityTraffic(city, key) {
+  if (!city) return 1;
+  if (city.key === 'fair') return LOCATIONS[key].indoor ? 1 : 1.3;
+  if (city.key === 'roadworks') return key === city.spot ? 0.55 : 1;
+  if (city.key === 'convention') return LOCATIONS[key].indoor ? 1.5 : 1.1;
+  return 1;
+}
+export const cityWealth = (city) => (city && city.key === 'tourists' ? 1.15 : 1);
+
 // ---------- days ----------
 export function dayInfo(seed, day) {
   // heatwaves come in streaks: one chance per 8-day block
@@ -288,7 +328,7 @@ export function dayInfo(seed, day) {
     if (k === 'sugar' && event === 'sugarshort') m *= 1.9;
     prices[k] = SUPPLIES[k].base * m;
   });
-  return { day, event, gameday, forecast: { weather: fw, temp: ft }, actual: { weather: aw, temp: at }, prices };
+  return { day, event, gameday, city: cityOn(seed, day), forecast: { weather: fw, temp: ft }, actual: { weather: aw, temp: at }, prices };
 }
 
 export function packPrice(prices, key, i) {
@@ -450,7 +490,7 @@ export function eventMult(info, key) {
   if (info.event === 'festival' && key === 'beach') m *= 2.2;
   if (info.event === 'parade' && key === 'corner') m *= 2.3;
   if (key === 'stadium') m *= info.gameday ? 3.2 : 0.55;
-  return m;
+  return m * cityTraffic(info.city, key);
 }
 
 // Expected passersby (used by the UI hint and by bots; the real day adds noise).
@@ -549,7 +589,7 @@ export function runDay(state) {
     for (let i = 0; i < n; i++) {
       // traffic peaks in the warm afternoon
       const t = r() < 0.3 ? r() * 0.999 : clamp((r() + r() + r()) / 3 * 1.1 - 0.02 + (r() - 0.5) * 0.1, 0, 0.999);
-      people.push({ key, t, wealth: L.wealth });
+      people.push({ key, t, wealth: L.wealth * cityWealth(info.city) });
     }
   }
   people.sort((a, b) => a.t - b.t);
@@ -664,7 +704,7 @@ export function runDay(state) {
   const summary = {
     rival: rivalBefore, rivalCups, rivalNews, soldOutAt,
     day: state.day, weather, temp, forecast: info.forecast, event: info.event, gameday: info.gameday,
-    stands, perStand, cups: cupsSold, revenue, supplies, repaid, debt: state.debt, rent: costs.rent, wages: costs.wages, profit,
+    city: info.city, stands, perStand, cups: cupsSold, revenue, supplies, repaid, debt: state.debt, rent: costs.rent, wages: costs.wages, profit,
     people: people.length, stoppers, tally, rep: state.rep, repDelta: Math.round((state.rep - prevRep) * 10) / 10,
     melted, spoiled, berriesSpoiled, cookies: snacks ? cookies : null, cookiePrices: cPrices, menu: menuList, perDrink, avgSat: Math.round(avgSat * 100), price: recipe.price, prices, recipe,
     used: { lemons: startInv.lemons - inv.lemons - spoiled, sugar: startInv.sugar - inv.sugar },
@@ -754,7 +794,7 @@ export function estimateStandMix(state, key, info = today(state)) {
   const n = expectedTraffic(state, key, f.weather, f.temp, info);
   const md = standMods(state, key);
   const stop0 = clamp((0.18 + 0.55 * 0.5 * (0.4 + h) + state.rep / 500) * wx(key, f.weather).stop * md.stop, 0.04, 0.95);
-  const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * h) * (0.85 + state.rep / 330) * md.wtp;
+  const wtpMed = LOCATIONS[key].wealth * cityWealth(info.city) * (0.6 + 0.75 * h) * (0.85 + state.rep / 330) * md.wtp;
   const m = menu(state), wts = drinkWeights(key, f.temp);
   const wsum = wts.classic + wts.pink + wts.tea;
   const mix = {}; m.forEach((d) => (mix[d] = 0));
@@ -791,7 +831,7 @@ export function expectedCookies(state, cups, info = today(state)) {
     const e = estimateStand(state, key, info) + 1e-6;
     const h = heatAt(key, heatOf(f.temp));
     const md = standMods(state, key);
-    const accept = 1 - normCdf(Math.log(cookiePriceAt(state, key) / (cookieWtpMed(LOCATIONS[key].wealth, state.rep) * md.wtp)) / 0.25);
+    const accept = 1 - normCdf(Math.log(cookiePriceAt(state, key) / (cookieWtpMed(LOCATIONS[key].wealth * cityWealth(info.city), state.rep) * md.wtp)) / 0.25);
     rate += e * cookieAppetite(0.5, h, info, key) * 0.85 * md.cookie * accept; w += e;
   }
   return Math.ceil(cups * rate / w);

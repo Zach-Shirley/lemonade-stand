@@ -189,6 +189,7 @@ table.scores th { color: var(--dim); font-weight: 700; font-size: 12px; }
 
 .sub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; padding-top: 8px; border-top: 1px solid var(--line); }
 .st-btn.sm { width: 34px; height: 34px; font-size: 18px; }
+.tip.city { background: #1f2a44; border-color: #3d5a8a; color: #d6e6ff; }
 .tip.rival { background: #3a1a2a; border-color: #7a2a4a; color: #ffd0dc; }
 .crew-chip { background: rgba(255,255,255,.08); color: inherit; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; padding: 6px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .crew-chip small { color: var(--dim); }

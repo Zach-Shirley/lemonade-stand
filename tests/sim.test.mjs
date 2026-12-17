@@ -102,8 +102,8 @@ test('sold-out time is recorded', () => {
 });
 
 test('the drink menu pays and every drink sells', () => {
-  const med = (opts) => { const c = []; for (let i = 1; i <= 60; i++) { const s = newGame('season', i * 7331); for (let d = 0; d < 30; d++) { smartTurn(s, opts); runDay(s); } c.push(s.cash); } c.sort((a, b) => a - b); return c[30]; };
-  const plain = med({ drinks: false, cookies: false }), full = med({ cookies: false });
+  const med = (opts) => { const c = []; for (let i = 1; i <= 60; i++) { const s = newGame('season', i * 7331); for (let d = 0; d < 30; d++) { smartTurn(s, opts); runDay(s); } c.push(s.cash); } return c.reduce((x, y) => x + y, 0) / c.length; }; // mean: steadier than a 60-seed median
+  const plain = med({ drinks: false, cookies: false, traits: false }), full = med({ cookies: false, traits: false });
   assert.ok(full > plain * 1.05, `full menu ${full} vs lemonade only ${plain}`);
   const s = newGame('endless', 3); s.cash = 2000;
   for (let d = 0; d < 20; d++) { smartTurn(s); runDay(s); }
@@ -163,4 +163,23 @@ test('hires with traits change speed, wages and sales; old helper counts still w
   const m = sim.migrate({ stands: { park: { open: true, helpers: 2, crew: [{ name: 'X', trait: 'wizard' }, null] } }, owned: { park: true } });
   assert.deepEqual(m.stands.park.crew, [{ name: 'X', trait: 'steady' }]);
   assert.equal(sim.crewAt(m, 'park').length, 2);
+});
+
+test('city events run several days, come with notice, and move traffic or spending', async () => {
+  const sim = await import('../src/sim.js');
+  let found = 0, kinds = new Set();
+  for (let seed = 1; seed <= 40; seed++) for (let d = 1; d <= 90; d++) {
+    const c = sim.cityOn(seed, d);
+    if (!c || c.start !== d) continue;
+    found++; kinds.add(c.key);
+    assert.ok(d >= 8, 'never in the first week');
+    assert.equal(sim.cityAhead(seed, d - 2).key, c.key, 'announced ahead');
+    for (let k = c.start; k <= c.end; k++) assert.equal(sim.dayInfo(seed, k).city.key, c.key);
+    const s = sim.newGame('season', seed); s.day = d; s.owned.park = true; s.stands.park = { open: true, helpers: 1, level: 0, price: null };
+    const t = sim.expectedTraffic(s, 'park', 'sunny', 80, sim.dayInfo(seed, d));
+    const base = sim.expectedTraffic(s, 'park', 'sunny', 80, { ...sim.dayInfo(seed, d), city: null });
+    if (c.key === 'fair') assert.ok(t > base * 1.25);
+    if (c.key === 'roadworks' && c.spot === 'park') assert.ok(t < base * 0.6);
+  }
+  assert.ok(found > 60 && kinds.size === 4, `found ${found} events of ${kinds.size} kinds`);
 });

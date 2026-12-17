@@ -1,6 +1,6 @@
 // Simulated players used by tools/balance.mjs and the tests.
 import {
-  buyDrink, buyCookies, estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
+  buyDrink, buyCookies, applicants, TRAITS, cookiesOn, serveRate, HOURS, estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
   LOCATIONS, LOCATION_KEYS, EQUIPMENT, costPerCup, heatOf, SEASON_DAYS, expectedTraffic, WEATHER, dailyCosts, HELPER_WAGE,
 } from './sim.js';
 
@@ -78,6 +78,7 @@ export function smartTurn(s, opts = {}) {
     // add a helper where demand beats one server's rate
     if (st.open && expectedTraffic(s, k, w, t, info) > (k === s.here ? 150 : 200) && v > 60) st.helpers++;
   }
+  if (opts.traits !== false) for (const k of owned) staffStand(s, k, info);
   for (const k of owned) bestPrice(s, info, k);
   s.recipe.price = s.stands[s.here].price;
   // other drinks: ideal recipes, priced relative to lemonade by what customers will pay for them
@@ -96,6 +97,40 @@ export function smartTurn(s, opts = {}) {
   }
   if (s.cash < starterCost(s, info) + 1) takeLoan(s);
   stockFor(s, Math.round(estimateCups(s, info) * 1.15));
+}
+
+// Hire by need: speed where the line is the limit, cheap rookies for small seasonal stands, otherwise charm or upselling.
+// Keeps a standing crew per stand (best-suited first) and only uses as many as today needs.
+function traitScore(s, k, info, trait) {
+  const st = s.stands[k];
+  const T = TRAITS[trait];
+  const demand = estimateStand(s, k, info);
+  const cap = serveRate(s, k) * HOURS * 0.8;
+  const busy = demand > cap * 0.85;
+  const rev = demand * (s.stands[k].price || s.recipe.price);
+  let v = -T.wage;
+  v += busy ? (T.speed - 11) * HOURS * 0.6 * (st.price || s.recipe.price) : 0;
+  v += (T.stop ? (T.stop - 1) * rev * (busy ? 0.2 : 1) : 0);
+  v += (T.wtp ? (T.wtp - 1) * rev : 0) + (T.cookie && cookiesOn(s) ? demand * 0.05 * (T.cookie - 1) * s.cookies.price : 0);
+  if (!busy && T.speed < 11) v += 2; // a slow pair of hands costs nothing at a quiet stand
+  return v;
+}
+function staffStand(s, k, info) {
+  const st = s.stands[k], n = st.helpers;
+  const crew = Array.isArray(st.crew) ? st.crew : [];
+  const score = (c) => traitScore(s, k, info, c.trait);
+  while (crew.length < n) {
+    const best = applicants(s, k).sort((a, b) => traitScore(s, k, info, b.trait) - traitScore(s, k, info, a.trait))[0];
+    crew.push({ name: best.name, trait: best.trait });
+  }
+  // swap the weakest member for a clearly better applicant now and then
+  if (crew.length) {
+    const best = applicants(s, k).sort((a, b) => traitScore(s, k, info, b.trait) - traitScore(s, k, info, a.trait))[0];
+    crew.sort((a, b) => score(b) - score(a));
+    if (score(best) > score(crew[crew.length - 1]) + 8) crew[crew.length - 1] = { name: best.name, trait: best.trait };
+  }
+  crew.sort((a, b) => score(b) - score(a));
+  st.crew = crew;
 }
 
 export function playSeason(turn, seed, mode = 'season', days = SEASON_DAYS) {

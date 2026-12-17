@@ -31,6 +31,7 @@ export const ACHIEVEMENTS = [
   { id: 'cookie1', icon: '🍪', name: 'Snack Bar', desc: 'Sell your first cookie.', test: (s) => (s.stats.cookies || 0) >= 1 },
   { id: 'cookie1k', icon: '🥠', name: 'Crumb Trail', desc: 'Sell 1,000 cookies in one run.', test: (s) => (s.stats.cookies || 0) >= 1000 },
   { id: 'crew', icon: '🧑‍🤝‍🧑', name: 'Dream Team', desc: 'Employ all five kinds of helper at once.', test: (s) => new Set(Object.values(s.stands).flatMap((st) => (st.crew || []).slice(0, st.helpers).map((c) => c.trait))).size >= 5 },
+  { id: 'fair', icon: '🎪', name: 'Big Top', desc: 'Sell 300 cups on a Summer Fair day.', test: (s, R) => !!(R && R.city && R.city.key === 'fair' && R.cups >= 300) },
   { id: 'chain', icon: '🔗', name: 'Lemon Chain', desc: 'Run four stands on the same day.', test: (s, R) => sum(R).stands && R.stands.length >= 4 },
   { id: 'loaded', icon: '🧰', name: 'Fully Loaded', desc: 'Own every piece of equipment.', test: (s) => EQUIP_KEYS.every((k) => s.equip[k]) },
   { id: 'storm', icon: '⛈️', name: 'Weathered', desc: 'Make a profit on a thunderstorm day.', test: (s) => s.stats.stormProfit },

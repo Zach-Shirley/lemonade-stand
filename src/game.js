@@ -1,7 +1,7 @@
 import {
   newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
   SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
-  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, TRAITS, crewAt, applicants, hire, letGo, MAX_HELPERS, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, CITY_EVENTS, cityAhead, TRAITS, crewAt, applicants, hire, letGo, MAX_HELPERS, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
   STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
   takeLoan, worth, starterCost, LOAN,
   HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
@@ -137,6 +137,12 @@ function renderTitle() {
 function confirmReplace() { return window.confirm('Start over? Your current run will be replaced.'); }
 const medalEmoji = (m) => ({ gold: '🥇', silver: '🥈', bronze: '🥉' }[m] || '');
 
+function cityText(c, ahead) {
+  const E = CITY_EVENTS[c.key];
+  const where = c.spot ? ` at the ${LOCATIONS[c.spot].name}${state.owned[c.spot] ? '' : " (you don't own it)"}` : '';
+  return `${E.icon} ${E.name}${where}${ahead ? `, ${E.len} days` : `, day ${c.dayOf} of ${E.len}`}. ${E.desc}`;
+}
+
 // ---------- morning ----------
 let tab = 'supplies';
 function renderMorning() {
@@ -159,10 +165,12 @@ function renderMorning() {
           <div class="fc-sub">${state.equip.radio ? 'Weather radio: exact forecast' : 'Forecast (can change a little)'}</div>
           ${ev ? `<div class="fc-event">${ev.icon} ${ev.name}: ${ev.desc}</div>` : ''}
           ${info.gameday && state.owned.stadium ? `<div class="fc-event">🏟️ Game day at the stadium</div>` : ''}
+          ${info.city ? `<div class="fc-event city">${cityText(info.city)}</div>` : ''}
         </div>
         <div class="fc-expect">Expect<b>~${est}</b>cups</div>
       </div>
       ${state.rival ? `<div class="tip rival">⚔️ <b>${esc(state.rival.name)}</b> is selling at your ${LOCATIONS[state.rival.key].name} for ${money(state.rival.price, true)} (reputation ${state.rival.rep}). Outsell them ${state.rival.hp} more day${state.rival.hp === 1 ? '' : 's'} to drive them off and win loyal customers there. Their lease runs ${state.rival.days} more day${state.rival.days === 1 ? '' : 's'}.</div>` : ''}
+      ${(() => { const c = cityAhead(state.seed, state.day); return c ? `<div class="tip city">📅 <b>Coming up in ${c.inDays} day${c.inDays === 1 ? '' : 's'}:</b> ${cityText(c, true)}</div>` : ''; })()}
       <div class="tip">💡 ${esc(tipFor(state))}</div>
       <div class="tabs">
         ${tabBtn('supplies', '🛒', 'Supplies')}${tabBtn('recipe', '🍋', 'Recipe')}${tabBtn('stands', '📍', 'Stands')}${tabBtn('shop', '🔧', 'Shop')}
@@ -313,7 +321,7 @@ function standsHtml(info) {
     const hot = (info.event === 'marathon' && k === 'park') || (info.event === 'festival' && k === 'beach') || (info.event === 'parade' && k === 'corner') || (k === 'stadium' && info.gameday) || (L.indoor && (f.weather === 'rain' || f.weather === 'storm'));
     h += `<div class="row-card loc ${owned ? '' : 'locked'}"><div class="loc-icon">${L.icon}</div><div class="loc-main">
       <b>${L.name}</b><p>${L.desc}</p>
-      <div class="loc-tags"><span class="tagp">👥 ~${traffic} today</span><span class="tagp">Rent ${money(L.rent)}/day open</span>${L.wealth > 1 ? `<span class="tagp">💰 pays ${Math.round((L.wealth - 1) * 100)}% more</span>` : ''}${hot ? '<span class="tagp hot">🔥 Busy today</span>' : ''}${state.rival && state.rival.key === k ? `<span class="tagp hot">⚔️ Rival at ${money(state.rival.price, true)}</span>` : ''}${owned && st.loyal ? `<span class="tagp">💛 Loyal +${st.loyal * 10}%</span>` : ''}</div>`;
+      <div class="loc-tags"><span class="tagp">👥 ~${traffic} today</span><span class="tagp">Rent ${money(L.rent)}/day open</span>${L.wealth > 1 ? `<span class="tagp">💰 pays ${Math.round((L.wealth - 1) * 100)}% more</span>` : ''}${hot ? '<span class="tagp hot">🔥 Busy today</span>' : ''}${info.city && info.city.key === 'roadworks' && info.city.spot === k ? '<span class="tagp hot">🚧 Roadworks</span>' : ''}${state.rival && state.rival.key === k ? `<span class="tagp hot">⚔️ Rival at ${money(state.rival.price, true)}</span>` : ''}${owned && st.loyal ? `<span class="tagp">💛 Loyal +${st.loyal * 10}%</span>` : ''}</div>`;
     if (!owned) {
       h += `<div class="loc-ctrl"><button class="btn sm primary" data-loc="${k}" ${state.cash < L.cost ? 'disabled' : ''}>Buy spot ${money(L.cost)}</button></div>`;
     } else {
@@ -386,12 +394,15 @@ function bindPanel(info) {
   }));
   p.querySelectorAll('[data-loc]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.loc;
-    if (buyLocation(state, k)) { sfx.achieve(); toast(`${LOCATIONS[k].icon} ${LOCATIONS[k].name} is yours! Open it with a helper, or work there yourself.`); state.stands[k].open = true; state.stands[k].helpers = 1; refresh(info); } else sfx.error();
+    if (buyLocation(state, k)) {
+      sfx.achieve(); const st = state.stands[k]; st.open = true; st.helpers = 1; st.crew = crewAt(state, k);
+      toast(`${LOCATIONS[k].icon} ${LOCATIONS[k].name} is yours! ${st.crew[0].name} (Steady) will run it. Hire someone else there, or work there yourself.`, 4000); refresh(info);
+    } else sfx.error();
   }));
   p.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.open, st = state.stands[k];
     st.open = !st.open;
-    if (st.open && k !== state.here && st.helpers === 0) st.helpers = 1;
+    if (st.open && k !== state.here && st.helpers === 0) { st.helpers = 1; st.crew = crewAt(state, k); toast(`${st.crew[0].name} (Steady) will run the ${LOCATIONS[k].name}.`); }
     if (!openStands(state).length) { st.open = true; toast('At least one stand has to open.'); }
     sfx.click(); refresh(info);
   }));
@@ -604,7 +615,7 @@ function showResults(R) {
   const fcChanged = R.forecast.weather !== R.weather || Math.abs(R.forecast.temp - R.temp) >= 3;
   modal.innerHTML = `<div class="sheet">
     <h2>Day ${R.day} results</h2>
-    <p class="sub">${W.icon} ${W.name}, ${R.temp}°F${fcChanged && !state.equip.radio ? ` (forecast said ${WEATHER[R.forecast.weather].name.toLowerCase()}, ${R.forecast.temp}°F)` : ''}${R.event ? ` · ${EVENTS[R.event].icon} ${EVENTS[R.event].name}` : ''}</p>
+    <p class="sub">${W.icon} ${W.name}, ${R.temp}°F${fcChanged && !state.equip.radio ? ` (forecast said ${WEATHER[R.forecast.weather].name.toLowerCase()}, ${R.forecast.temp}°F)` : ''}${R.event ? ` · ${EVENTS[R.event].icon} ${EVENTS[R.event].name}` : ''}${R.city ? ` · ${CITY_EVENTS[R.city.key].icon} ${CITY_EVENTS[R.city.key].name}` : ''}</p>
     <div class="big-profit ${R.profit >= 0 ? 'pos' : 'neg'}">${R.profit >= 0 ? '+' : ''}${money(R.profit, true)}</div>
     <div class="ledger">
       <div class="stat-line"><span>${R.cups} cups sold${R.stands.length === 1 ? ` × ${money(R.prices[R.stands[0]], true)}` : ''}</span><b>${money(R.revenue - (R.cookies ? R.cookies.revenue : 0), true)}</b></div>
@@ -740,6 +751,7 @@ function openHelp(fromMenu) {
     <p><b>Reputation</b> carries over. Happy customers bring more people and let you raise prices. Selling out or long lines hurt it.</p>
     <p><b>Supplies spoil.</b> Ice melts overnight and 20% of lemons go bad, unless you own a cooler or fridge.</p>
     <p><b>Grow.</b> Buy new spots (park, boardwalk, stadium). You work one stand; every other open stand needs a helper. Extra helpers serve faster.</p>
+    <p><b>City events.</b> Every couple of weeks the city has something on for several days: a Summer Fair, a Tourist Week, a Convention, or Roadworks outside one of your spots. You get a few days' warning on the morning screen, so you can stock up, move staff or reprice ahead of time.</p>
     <p><b>Staff.</b> Tap ＋ Hire on a stand to meet today's applicants. Each has a trait: 🙂 Steady all-rounders, 🐣 cheap but slow Rookies, ⚡ Speedy hands for long lines, 😄 Charmers who wave more people over, and 💬 Upsellers who get a little more per cup and sell more cookies. Tap a helper to let them go.</p>
     <p><b>Events.</b> Heatwaves, marathons, festivals, parades and game days bring crowds to certain places. Glut and shortage days change supply prices.</p>
     <p><b>Season:</b> ${SEASON_DAYS} days. Finish with ${money(TARGETS.bronze)} for bronze, ${money(TARGETS.silver)} for silver and ${money(TARGETS.gold)} for gold. <b>Endless</b> never ends, and the town keeps growing.</p>
