@@ -62,3 +62,21 @@ test('at least 15 achievements with unique ids', () => {
   assert.ok(ACHIEVEMENTS.length >= 15);
   assert.equal(new Set(ACHIEVEMENTS.map((a) => a.id)).size, ACHIEVEMENTS.length);
 });
+
+test('loans rescue a broke stand and are repaid from profit', async () => {
+  const { takeLoan, worth, starterCost } = await import('../src/sim.js');
+  const s = newGame('season', 4); s.cash = 1;
+  assert.ok(s.cash < starterCost(s));
+  takeLoan(s); assert.equal(s.debt, 40);
+  stockFor(s, 30); runDay(s);
+  assert.ok(s.debt < 40, 'some of the loan was repaid');
+  assert.equal(worth(s), Math.round((s.cash - s.debt) * 100) / 100);
+});
+
+test('the smart bot never goes broke in endless (10 seeds, 120 days)', () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const s = newGame('endless', seed * 101);
+    for (let d = 0; d < 120; d++) { smartTurn(s); runDay(s); }
+    assert.ok(s.cash > 0 && s.rep > 50, `seed ${seed}: cash ${s.cash} rep ${s.rep}`);
+  }
+});

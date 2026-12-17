@@ -1,6 +1,6 @@
 // Simulated players used by tools/balance.mjs and the tests.
 import {
-  newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
+  estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
   LOCATIONS, LOCATION_KEYS, EQUIPMENT, costPerCup, heatOf, SEASON_DAYS, expectedTraffic, WEATHER, dailyCosts, HELPER_WAGE,
 } from './sim.js';
 
@@ -17,15 +17,16 @@ export function casualTurn(s) {
   stockFor(s, Math.round(estimateCups(s) * 1.1));
 }
 
-function bestPrice(s, info) {
-  const f = shownForecast(s, info);
+function bestPrice(s, info, key) {
   const cost = costPerCup(s, info.prices);
+  const st = s.stands[key];
   let best = 1, bestV = -1;
-  for (let p = 0.5; p <= 4.0001; p += 0.05) {
-    s.recipe.price = Math.round(p * 100) / 100;
-    const v = estimateCups(s, info) * (s.recipe.price - cost);
-    if (v > bestV) { bestV = v; best = s.recipe.price; }
+  for (let p = 0.5; p <= 6.0001; p += 0.05) {
+    st.price = Math.round(p * 100) / 100;
+    const v = estimateStand(s, key, info) * (st.price - cost);
+    if (v > bestV) { bestV = v; best = st.price; }
   }
+  st.price = best;
   return best;
 }
 
@@ -40,7 +41,7 @@ export function smartTurn(s, opts = {}) {
   const buffer = 60 + s.day * 2;
   if (daysLeft > 6) {
     const eqOrder = ['sign', 'radio', 'cooler', 'umbrella', 'juicer', 'tap', 'fridge'];
-    const plan = [['equip', 'sign'], ['equip', 'radio'], ['loc', 'park'], ['equip', 'cooler'], ['equip', 'umbrella'], ['equip', 'juicer'], ['loc', 'beach'], ['equip', 'tap'], ['equip', 'fridge'], ['loc', 'stadium'], ['equip', 'neon'], ['equip', 'icemaker']];
+    const plan = [['equip', 'sign'], ['equip', 'radio'], ['loc', 'park'], ['equip', 'cooler'], ['equip', 'umbrella'], ['equip', 'juicer'], ['loc', 'beach'], ['equip', 'tap'], ['equip', 'fridge'], ['loc', 'stadium'], ['equip', 'neon'], ['equip', 'icemaker'], ['loc', 'mall'], ['loc', 'airport']];
     for (const [kind, key] of plan) {
       const owned = kind === 'loc' ? s.owned[key] : s.equip[key];
       if (owned) continue;
@@ -50,6 +51,12 @@ export function smartTurn(s, opts = {}) {
       kind === 'loc' ? buyLocation(s, key) : buyEquip(s, key);
     }
     void eqOrder;
+    // then stand upgrades, cheapest first, while they pay back in time
+    if (opts.upgrades !== false) for (let guard = 0; guard < 6; guard++) {
+      const opts2 = LOCATION_KEYS.filter((k) => s.owned[k] && (s.stands[k].level || 0) < MAX_LEVEL).map((k) => [k, upgradeCost(k, s.stands[k].level || 0)]).sort((a, b) => a[1] - b[1]);
+      if (!opts2.length || s.cash - opts2[0][1] < buffer * 2 || opts2[0][1] > daysLeft * 60) break;
+      buyUpgrade(s, opts2[0][0]);
+    }
   }
 
   // choose where to stand and which stands to open with helpers
@@ -66,7 +73,18 @@ export function smartTurn(s, opts = {}) {
     // add a helper where demand beats one server's rate
     if (st.open && expectedTraffic(s, k, w, t, info) > (k === s.here ? 150 : 200) && v > 60) st.helpers++;
   }
-  s.recipe.price = bestPrice(s, info);
+  for (const k of owned) bestPrice(s, info, k);
+  s.recipe.price = s.stands[s.here].price;
+  // stay solvent: close the weakest extra stands until supplies, rent and wages fit in the cash we have
+  const cpc = costPerCup(s, info.prices);
+  for (let guard = 0; guard < 6; guard++) {
+    const need = estimateCups(s, info) * 1.15 * cpc + dailyCosts(s).total;
+    if (s.cash >= need) break;
+    const extras = owned.filter((k) => k !== s.here && s.stands[k].open).sort((a, b) => val(a) - val(b));
+    if (!extras.length) break;
+    s.stands[extras[0]].open = false; s.stands[extras[0]].helpers = 0;
+  }
+  if (s.cash < starterCost(s, info) + 1) takeLoan(s);
   stockFor(s, Math.round(estimateCups(s, info) * 1.15));
 }
 

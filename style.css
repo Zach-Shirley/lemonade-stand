@@ -186,3 +186,6 @@ table.scores th { color: var(--dim); font-weight: 700; font-size: 12px; }
   #app { max-width: 720px; }
   .scene-wrap { height: 360px; }
 }
+
+.sub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; padding-top: 8px; border-top: 1px solid var(--line); }
+.st-btn.sm { width: 34px; height: 34px; font-size: 18px; }

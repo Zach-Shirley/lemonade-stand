@@ -1,5 +1,5 @@
 // Canvas street scene: the stand, the weather and customers walking by.
-import { REASONS } from './sim.js';
+import { REASONS, LOCATIONS } from './sim.js';
 
 const SKINS = ['#f5d0b0', '#e8b48c', '#c98b5e', '#a0673f', '#7a4a2a', '#5a3620'];
 const SHIRTS = ['#ff6b6b', '#5ec8ff', '#5fd068', '#ffd23f', '#b07cff', '#ff9f43', '#ff7ac6', '#3fd1c4', '#ffffff', '#4a6cff'];
@@ -136,6 +136,33 @@ export function createScene(canvas) {
       g.fillStyle = '#f2d38a'; g.fillRect(0, gy, W, H);
       g.fillStyle = '#a5763f'; g.fillRect(0, gy, W, 8);
       if (event === 'festival') { for (let i = 0; i < 12; i++) { g.fillStyle = SHIRTS[i % SHIRTS.length]; g.beginPath(); g.moveTo(i * W / 11, gy - 46); g.lineTo(i * W / 11 + 10, gy - 46); g.lineTo(i * W / 11 + 5, gy - 36); g.fill(); } }
+    } else if (loc === 'mall') {
+      g.fillStyle = '#f1e6d6'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#e2d2bc'; g.fillRect(0, 0, W, H * 0.12);
+      for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(255,255,240,.9)'; g.beginPath(); g.arc(W * (0.08 + i * 0.17), H * 0.06, 8, 0, 7); g.fill(); }
+      const shops = [['#e85d75', 'SHOES'], ['#4a90d9', 'BOOKS'], ['#5fae55', 'PLANTS'], ['#9c6ade', 'GAMES'], ['#f0a030', 'TOYS']];
+      for (let i = 0; i < 5; i++) {
+        const x = i * (W / 4.5) - 10, sw = W / 4.5 - 12;
+        g.fillStyle = shops[i][0]; g.fillRect(x, gy - 96, sw, 20);
+        g.fillStyle = '#fff'; g.font = 'bold 11px sans-serif'; g.fillText(shops[i][1], x + 8, gy - 82);
+        g.fillStyle = 'rgba(160,200,230,.55)'; g.fillRect(x, gy - 76, sw, 76);
+        g.strokeStyle = '#b8a88e'; g.lineWidth = 2; g.strokeRect(x, gy - 76, sw, 76);
+      }
+      g.fillStyle = '#d9cbb5'; g.fillRect(0, gy, W, H);
+      g.strokeStyle = '#c8b89e'; g.lineWidth = 1; for (let x = 0; x < W; x += 30) { g.beginPath(); g.moveTo(x, gy); g.lineTo(x - 20, H); g.stroke(); }
+      g.fillStyle = '#3f8f3f'; g.beginPath(); g.arc(W * 0.06, gy - 10, 14, 0, 7); g.fill(); g.fillStyle = '#8a5a2b'; g.fillRect(W * 0.06 - 8, gy - 4, 16, 10);
+    } else if (loc === 'airport') {
+      g.fillStyle = '#dfe6ee'; g.fillRect(0, 0, W, H);
+      const skyC = { sunny: '#7cc4ff', partly: '#9cc8ec', cloudy: '#b8c6d6', rain: '#7a869c', storm: '#4b5268' }[weather];
+      g.fillStyle = skyC; g.fillRect(0, H * 0.1, W, gy - H * 0.1 - 30);
+      const px = ((clock * 30) % (W + 200)) - 100;
+      g.fillStyle = '#fff'; g.beginPath(); g.ellipse(px, H * 0.3, 40, 7, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(px - 5, H * 0.3); g.lineTo(px - 20, H * 0.3 - 18); g.lineTo(px + 6, H * 0.3); g.fill();
+      g.fillStyle = '#9aa6b4'; for (let x = 0; x < W; x += W / 6) g.fillRect(x, H * 0.1, 6, gy - H * 0.1 - 30);
+      if (weather === 'rain' || weather === 'storm') { g.strokeStyle = 'rgba(255,255,255,.4)'; g.beginPath(); for (const d of drops) { const x = d.x * W, y = H * 0.1 + d.y * (gy - H * 0.1 - 30); g.moveTo(x, y); g.lineTo(x - 2, y + 6); } g.stroke(); }
+      g.fillStyle = '#2a3a55'; g.fillRect(W * 0.62, gy - 70, 110, 24); g.fillStyle = '#ffd23f'; g.font = 'bold 10px monospace'; g.fillText('GATE B12  ON TIME', W * 0.62 + 6, gy - 54);
+      g.fillStyle = '#b9c2cc'; g.fillRect(0, gy - 30, W, 30);
+      g.fillStyle = '#8c97a6'; g.fillRect(0, gy, W, H);
+      g.fillStyle = '#7a8594'; for (let x = 0; x < W; x += 50) g.fillRect(x, gy, 25, H);
     } else {
       g.fillStyle = '#6b6b80'; g.beginPath(); g.ellipse(W / 2, gy, W * 0.62, 70, 0, Math.PI, 0); g.fill();
       g.fillStyle = '#56566a'; for (let i = 0; i < 4; i++) g.fillRect(W * 0.1, gy - 55 + i * 14, W * 0.8, 3);
@@ -213,7 +240,8 @@ export function createScene(canvas) {
 
   function draw(dayFrac) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    sky(dayFrac);
+    const indoor = LOCATIONS[loc] && LOCATIONS[loc].indoor;
+    if (!indoor) sky(dayFrac);
     backdrop();
     const sorted = walkers.slice().sort((a, b) => a.y - b.y);
     const behind = sorted.filter((w) => w.y < H * 0.74 + 4 * k), front = sorted.filter((w) => w.y >= H * 0.74 + 4 * k);
@@ -222,12 +250,12 @@ export function createScene(canvas) {
     front.forEach(person);
     for (const c of coins) { g.globalAlpha = Math.min(1, c.t * 2); g.fillStyle = '#5fd068'; g.font = 'bold 14px sans-serif'; g.fillText('+$', c.x - 8, c.y); g.globalAlpha = 1; }
     sorted.forEach(bubble);
-    if (drops.length) {
+    if (drops.length && !indoor) {
       g.strokeStyle = weather === 'storm' ? 'rgba(200,210,255,.55)' : 'rgba(220,230,255,.5)'; g.lineWidth = 1.2;
       g.beginPath(); for (const d of drops) { const x = d.x * W, y = d.y * H; g.moveTo(x, y); g.lineTo(x - 3, y + 9); } g.stroke();
     }
-    if (temp >= 95 && weather === 'sunny') { g.fillStyle = `rgba(255,120,40,${0.06 + Math.sin(clock * 3) * 0.03})`; g.fillRect(0, 0, W, H); }
-    if (flash > 0) { g.fillStyle = `rgba(255,255,255,${flash * 0.5})`; g.fillRect(0, 0, W, H); }
+    if (temp >= 95 && weather === 'sunny' && !indoor) { g.fillStyle = `rgba(255,120,40,${0.06 + Math.sin(clock * 3) * 0.03})`; g.fillRect(0, 0, W, H); }
+    if (flash > 0 && !indoor) { g.fillStyle = `rgba(255,255,255,${flash * 0.5})`; g.fillRect(0, 0, W, H); }
   }
 
   resize();

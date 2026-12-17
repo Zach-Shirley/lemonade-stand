@@ -42,8 +42,30 @@ export const LOCATIONS = {
   park:    { name: 'City Park',     icon: '🌳', cost: 180,  rent: 8,  base: 115, wealth: 1.05, heatSens: 1.0, desc: 'Joggers and families. Marathons pack it.' },
   beach:   { name: 'Boardwalk',     icon: '🏖️', cost: 550,  rent: 22, base: 165, wealth: 1.2,  heatSens: 1.6, desc: 'Huge on hot days, dead in the rain.' },
   stadium: { name: 'Stadium Gate',  icon: '🏟️', cost: 1500, rent: 55, base: 90,  wealth: 1.55, heatSens: 0.8, desc: 'Quiet most days. On game days, a flood of big spenders.' },
+  mall:    { name: 'Mall Food Court', icon: '🛍️', cost: 4000, rent: 90, base: 190, wealth: 1.25, heatSens: 0.3, indoor: true, desc: 'Indoors: rain and storms send shoppers in, not away.' },
+  airport: { name: 'Airport Terminal', icon: '✈️', cost: 12000, rent: 240, base: 250, wealth: 2.0, heatSens: 0.2, indoor: true, desc: 'Indoors. Tired travelers pay double.' },
 };
-export const LOCATION_KEYS = ['corner', 'park', 'beach', 'stadium'];
+export const LOCATION_KEYS = ['corner', 'park', 'beach', 'stadium', 'mall', 'airport'];
+
+// Stand upgrades: each level brings more passersby and faster service at that spot.
+export const STAND_LEVELS = ['Folding table', 'Wooden booth', 'Rolling cart', 'Kiosk', 'Little shop', 'Lemonade café'];
+export const MAX_LEVEL = STAND_LEVELS.length - 1;
+export function upgradeCost(key, level) { return Math.round(Math.max(100, LOCATIONS[key].cost) * 0.6 * Math.pow(2.1, level)); }
+export function buyUpgrade(state, key) {
+  const st = state.stands[key];
+  if (!state.owned[key] || !st || (st.level || 0) >= MAX_LEVEL) return false;
+  const c = upgradeCost(key, st.level || 0);
+  if (state.cash < c) return false;
+  state.cash = round2(state.cash - c); st.level = (st.level || 0) + 1; state.spent.invest += c;
+  return true;
+}
+export const priceAt = (state, key) => (state.stands[key] && state.stands[key].price != null ? state.stands[key].price : state.recipe.price);
+// what the weather means at a spot (indoor spots shrug off rain and gain shoppers)
+function wx(key, weather) {
+  if (!LOCATIONS[key].indoor) return WEATHER[weather];
+  return { traffic: { sunny: 0.9, partly: 0.95, cloudy: 1.0, rain: 1.15, storm: 1.2 }[weather], stop: 1 };
+}
+const heatAt = (key, heat) => (LOCATIONS[key].indoor ? Math.max(heat, 0.6) : heat);
 
 export const EQUIPMENT = {
   sign:     { name: 'Chalk Sign',     icon: '🪧', cost: 35,   desc: '+12% passersby at every stand.' },
@@ -145,12 +167,13 @@ export function newGame(mode = 'season', seed = (Math.random() * 2 ** 31) | 0) {
     inv: { lemons: 0, sugar: 0, ice: 0, cups: 0 },
     recipe: { lemons: 5, sugar: 4, ice: 4, price: 1.0 },
     owned: { corner: true },
-    stands: { corner: { open: true, helpers: 0 } },
+    stands: { corner: { open: true, helpers: 0, level: 0, price: null } },
     here: 'corner',
     equip: {},
     stats: { cups: 0, revenue: 0, bestDay: 0, bestCups: 0, soldoutStreak: 0, noSoldoutDays: 0, lemonsBought: 0, peakCash: START_CASH, heatwaveBest: 0, stormProfit: false },
     history: [],
     spent: { supplies: 0, invest: 0 },
+    debt: 0,
     lastResult: null,
     over: false,
   };
@@ -168,6 +191,8 @@ export function migrate(s) {
   out.stats = { ...base.stats, ...(s.stats || {}) };
   out.history = Array.isArray(s.history) ? s.history : [];
   out.spent = { supplies: 0, invest: 0, ...(s.spent || {}) };
+  out.debt = +s.debt || 0;
+  for (const k of Object.keys(out.stands)) out.stands[k] = { open: false, helpers: 0, level: 0, price: null, ...out.stands[k] };
   if (!out.owned[out.here]) out.here = 'corner';
   out.v = SAVE_VERSION;
   return out;
@@ -194,7 +219,7 @@ export function buyLocation(state, key) {
   state.cash = round2(state.cash - L.cost);
   state.owned[key] = true;
   state.spent.invest += L.cost;
-  state.stands[key] = { open: false, helpers: 0 };
+  state.stands[key] = { open: false, helpers: 0, level: 0, price: null };
   return true;
 }
 export function buyEquip(state, key) {
@@ -236,6 +261,7 @@ export function serveRate(state, key) {
   const people = (key === state.here ? 1 : 0) + st.helpers;
   let r = 16 + Math.max(0, people - 1) * 11;
   if (state.equip.tap) r *= 1.6;
+  r *= 1 + 0.2 * (st.level || 0);
   return r; // cups per hour
 }
 
@@ -253,8 +279,9 @@ export function eventMult(info, key) {
 // Expected passersby (used by the UI hint and by bots; the real day adds noise).
 export function expectedTraffic(state, key, weather, temp, info) {
   const L = LOCATIONS[key];
-  const heat = heatOf(temp);
-  let t = L.base * WEATHER[weather].traffic * (0.55 + 0.75 * Math.pow(heat, L.heatSens)) * (0.6 + state.rep / 100 * 0.8);
+  const heat = heatAt(key, heatOf(temp));
+  let t = L.base * wx(key, weather).traffic * (0.55 + 0.75 * Math.pow(heat, L.heatSens)) * (0.6 + state.rep / 100 * 0.8);
+  t *= 1 + 0.15 * ((state.stands[key] && state.stands[key].level) || 0);
   if (state.equip.sign) t *= 1.12;
   if (state.equip.neon) t *= 1.2;
   t *= eventMult(info, key) * growth(state);
@@ -297,6 +324,7 @@ export function runDay(state) {
   const heat = heatOf(temp);
   const stands = openStands(state);
   const recipe = { ...state.recipe };
+  const prices = {}; stands.forEach((k) => (prices[k] = priceAt(state, k)));
   const cpp = cupsPerPitcher(state);
   const costs = dailyCosts(state);
   const startInv = { ...state.inv };
@@ -327,12 +355,14 @@ export function runDay(state) {
   for (const p of people) {
     perStand[p.key].people++;
     const thirst = r();
-    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + heat) + state.rep / 500) * WEATHER[weather].stop * shade, 0.04, 0.95);
+    const h = heatAt(p.key, heat);
+    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade), 0.04, 0.95);
     if (r() > stopP) { events.push({ t: p.t, key: p.key, kind: 'pass' }); continue; }
     stoppers++;
-    const wtp = p.wealth * (0.6 + 0.75 * heat) * repBoost * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
+    const price = prices[p.key];
+    const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
     let reason;
-    if (recipe.price > wtp) reason = 'pricey';
+    if (price > wtp) reason = 'pricey';
     else {
       const hr = Math.min(HOURS - 1, Math.floor(p.t * HOURS));
       if (served[p.key][hr] >= serveRate(state, p.key)) reason = 'line';
@@ -345,9 +375,9 @@ export function runDay(state) {
           const iceUsed = Math.min(recipe.ice, inv.ice);
           inv.ice -= iceUsed; inv.cups--; pitcher--;
           served[p.key][hr]++;
-          cupsSold++; revenue += recipe.price; perStand[p.key].cups++; perStand[p.key].revenue += recipe.price;
+          cupsSold++; revenue += price; perStand[p.key].cups++; perStand[p.key].revenue += price;
           const { taste, flaw } = tasteOf(recipe, iceUsed, temp, r);
-          const fair = clamp(1 - recipe.price / wtp, 0, 1);
+          const fair = clamp(1 - price / wtp, 0, 1);
           const sat = clamp(taste * 0.85 + fair * 0.3, 0, 1);
           satSum += sat; buyers++;
           reason = sat >= 0.8 ? 'yum' : sat >= 0.62 ? 'good' : taste >= 0.6 ? 'ok' : flaw;
@@ -356,7 +386,7 @@ export function runDay(state) {
     }
     tally[reason]++;
     const paid = !['pricey', 'line', 'soldout'].includes(reason);
-    events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid });
+    events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid, price });
   }
 
   // reputation carries over
@@ -384,11 +414,17 @@ export function runDay(state) {
   const supplies = round2(state.spent.supplies);
   const profit = round2(revenue - costs.total - supplies);
   state.spent = { supplies: 0, invest: 0 };
+  // family loan: half of each profitable day goes to paying it back
+  let repaid = 0;
+  if (state.debt > 0 && profit > 0) {
+    repaid = round2(Math.min(state.debt, profit * 0.5, Math.max(0, state.cash)));
+    state.cash = round2(state.cash - repaid); state.debt = round2(state.debt - repaid);
+  }
   const summary = {
     day: state.day, weather, temp, forecast: info.forecast, event: info.event, gameday: info.gameday,
-    stands, perStand, cups: cupsSold, revenue, supplies, rent: costs.rent, wages: costs.wages, profit,
+    stands, perStand, cups: cupsSold, revenue, supplies, repaid, debt: state.debt, rent: costs.rent, wages: costs.wages, profit,
     people: people.length, stoppers, tally, rep: state.rep, repDelta: Math.round((state.rep - prevRep) * 10) / 10,
-    melted, spoiled, avgSat: Math.round(avgSat * 100), price: recipe.price, recipe,
+    melted, spoiled, avgSat: Math.round(avgSat * 100), price: recipe.price, prices, recipe,
     used: { lemons: startInv.lemons - inv.lemons - spoiled, sugar: startInv.sugar - inv.sugar },
   };
 
@@ -410,26 +446,37 @@ export function runDay(state) {
 }
 
 // Season targets (calibrated by tools/balance.mjs)
+export const LOAN = 40;
+export function takeLoan(state) { state.cash = round2(state.cash + LOAN); state.debt = round2((state.debt || 0) + LOAN); }
+export const worth = (state) => round2(state.cash - (state.debt || 0));
+// the cheapest way to make anything at all: one small pack of whatever is missing for one pitcher
+export function starterCost(state, info = today(state)) {
+  const r = state.recipe, need = { lemons: r.lemons, sugar: r.sugar, ice: r.ice, cups: 1 };
+  let c = 0;
+  for (const k of SUPPLY_KEYS) if (state.inv[k] < need[k]) c += packPrice(info.prices, k, 0);
+  return round2(c);
+}
 export const TARGETS = { bronze: 1200, silver: 2200, gold: 3500 };
 export function medalFor(cash) {
   return cash >= TARGETS.gold ? 'gold' : cash >= TARGETS.silver ? 'silver' : cash >= TARGETS.bronze ? 'bronze' : null;
 }
 
 // Rough demand estimate for one-tap "stock up" and bots.
-export function estimateCups(state, info = today(state)) {
+export function estimateStand(state, key, info = today(state)) {
   const f = shownForecast(state, info);
-  const heat = heatOf(f.temp);
+  const h = heatAt(key, heatOf(f.temp));
+  const n = expectedTraffic(state, key, f.weather, f.temp, info);
+  const stopP = clamp((0.18 + 0.55 * 0.5 * (0.4 + h) + state.rep / 500) * wx(key, f.weather).stop, 0.04, 0.95);
+  const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * h) * (0.85 + state.rep / 330);
+  // share of stoppers whose willingness beats the price (lognormal, sigma .22)
+  const z = Math.log(priceAt(state, key) / wtpMed) / 0.22;
+  const accept = 1 - normCdf(z);
+  const cap = serveRate(state, key) * HOURS * 0.8;
+  return Math.min(cap, n * stopP * accept);
+}
+export function estimateCups(state, info = today(state)) {
   let total = 0;
-  for (const key of openStands(state)) {
-    const n = expectedTraffic(state, key, f.weather, f.temp, info);
-    const stopP = clamp((0.18 + 0.55 * 0.5 * (0.4 + heat) + state.rep / 500) * WEATHER[f.weather].stop, 0.04, 0.95);
-    const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * heat) * (0.85 + state.rep / 330);
-    // share of stoppers whose willingness beats the price (lognormal, sigma .22)
-    const z = Math.log(state.recipe.price / wtpMed) / 0.22;
-    const accept = 1 - normCdf(z);
-    const cap = serveRate(state, key) * HOURS * 0.8;
-    total += Math.min(cap, n * stopP * accept);
-  }
+  for (const key of openStands(state)) total += estimateStand(state, key, info);
   return Math.round(total);
 }
 function normCdf(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)); const d = 0.3989423 * Math.exp(-z * z / 2); const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }

@@ -1,7 +1,9 @@
 import {
   newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
   SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
-  costPerCup, cupsPerPitcher, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  costPerCup, cupsPerPitcher, estimateStand, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
+  takeLoan, worth, starterCost, LOAN,
   HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
 } from './sim.js';
 import { ACHIEVEMENTS } from './achievements.js';
@@ -216,6 +218,7 @@ function suppliesHtml(info) {
   const m = makeable();
   let h = `<div class="row-card stockup-card">
     <div class="stockup"><button class="btn primary" id="stockBtn">🛒 Stock up for ${target} cups</button></div>
+    ${state.debt > 0 ? `<div class="enough" style="margin-top:8px;color:var(--orange)">You owe your family ${money(state.debt, true)}. Half of each profitable day pays it back.</div>` : ''}
     <div class="enough" style="margin-top:8px">You can make <b>${m}</b> cups now${m > 0 ? ` (running out of <b>${SUPPLIES[limiting()].name.toLowerCase()}</b> first)` : ''}.</div>
   </div>`;
   for (const k of SUPPLY_KEYS) {
@@ -239,20 +242,22 @@ function recipeHtml(info) {
   const cost = costPerCup(state, info.prices);
   const est = estimateCups(state, info);
   const margin = r.price - cost;
+  const expProfit = openStands(state).reduce((a, k) => a + estimateStand(state, k, info) * (priceAt(state, k) - cost), 0) - dailyCosts(state).total;
+  const overrides = openStands(state).some((k) => state.stands[k].price != null);
   return `<div class="row-card">
     ${stepper('lemons', 'Lemons per pitcher', `Strength: ${strength}`, r.lemons)}
     ${stepper('sugar', 'Sugar per pitcher', 'Balances the sour', r.sugar)}
     <div class="meter"><i style="left:${pos}%"></i></div>
     <div class="meter-l"><span>Sour</span><span>Balanced</span><span>Sweet</span></div>
     ${stepper('ice', 'Ice cubes per cup', `For ${f.temp}°F, most people like about ${idealIce}`, r.ice)}
-    ${stepper('price', 'Price per cup', 'Hot days and a good reputation let you charge more', '$' + r.price.toFixed(2))}
+    ${stepper('price', 'Price per cup', overrides ? 'Default price. Some stands set their own (Stands tab).' : 'Hot days and a good reputation let you charge more', '$' + r.price.toFixed(2))}
   </div>
   <div class="row-card">
     <div class="stat-line"><span>One pitcher makes</span><b>${cupsPerPitcher(state)} cups</b></div>
     <div class="stat-line"><span>Cost per cup (today's prices)</span><b>${money(cost, true)}</b></div>
     <div class="stat-line"><span>Profit per cup</span><b class="${margin >= 0 ? 'pos' : 'neg'}">${money(margin, true)}</b></div>
     <div class="stat-line"><span>Expected sales at this price</span><b>~${est} cups</b></div>
-    <div class="stat-line"><span>Expected profit</span><b>~${money(est * margin - dailyCosts(state).total)}</b></div>
+    <div class="stat-line"><span>Expected profit</span><b>~${money(expProfit)}</b></div>
   </div>`;
 }
 function stepper(key, label, sub, val) {
@@ -266,7 +271,7 @@ function standsHtml(info) {
   for (const k of LOCATION_KEYS) {
     const L = LOCATIONS[k], owned = state.owned[k], st = state.stands[k];
     const traffic = Math.round(expectedTraffic(state, k, f.weather, f.temp, info));
-    const hot = (info.event === 'marathon' && k === 'park') || (info.event === 'festival' && k === 'beach') || (info.event === 'parade' && k === 'corner') || (k === 'stadium' && info.gameday);
+    const hot = (info.event === 'marathon' && k === 'park') || (info.event === 'festival' && k === 'beach') || (info.event === 'parade' && k === 'corner') || (k === 'stadium' && info.gameday) || (L.indoor && (f.weather === 'rain' || f.weather === 'storm'));
     h += `<div class="row-card loc ${owned ? '' : 'locked'}"><div class="loc-icon">${L.icon}</div><div class="loc-main">
       <b>${L.name}</b><p>${L.desc}</p>
       <div class="loc-tags"><span class="tagp">👥 ~${traffic} today</span><span class="tagp">Rent ${money(L.rent)}/day open</span>${L.wealth > 1 ? `<span class="tagp">💰 pays ${Math.round((L.wealth - 1) * 100)}% more</span>` : ''}${hot ? '<span class="tagp hot">🔥 Busy today</span>' : ''}</div>`;
@@ -280,6 +285,11 @@ function standsHtml(info) {
         <span style="font-size:13px;color:var(--dim)">Helpers</span>
         <button class="st-btn" style="width:34px;height:34px;font-size:18px" data-help="${k}:-1">−</button><b>${st.helpers}</b><button class="st-btn" style="width:34px;height:34px;font-size:18px" data-help="${k}:1">+</button>
         <span style="font-size:12px;color:var(--dim)">${money(HELPER_WAGE)}/day each · serves ${Math.round(serveRate(state, k))}/hr</span>
+        <div class="sub-row"><span style="font-size:13px;color:var(--dim)">Price here</span>
+          <button class="st-btn sm" data-sprice="${k}:-1">−</button><b>${money(priceAt(state, k), true)}</b><button class="st-btn sm" data-sprice="${k}:1">+</button>
+          ${st.price != null ? `<button class="toggle" data-sreset="${k}">↺ Use recipe price</button>` : '<span style="font-size:12px;color:var(--dim)">(recipe price)</span>'}</div>
+        <div class="sub-row"><span style="font-size:13px">🏗️ ${STAND_LEVELS[st.level || 0]}${st.level ? ` · +${st.level * 15}% people, +${st.level * 20}% speed` : ''}</span>
+          ${(st.level || 0) < MAX_LEVEL ? `<button class="btn sm" data-up="${k}" ${state.cash < upgradeCost(k, st.level || 0) ? 'disabled' : ''}>Upgrade to ${STAND_LEVELS[(st.level || 0) + 1]} · ${money(upgradeCost(k, st.level || 0))}</button>` : '<span class="owned-tag">Max level ✓</span>'}</div>
         ${st.open && !here && st.helpers === 0 ? '<div class="warn">⚠ Needs a helper to open (you work somewhere else).</div>' : ''}
       </div>`;
     }
@@ -306,7 +316,7 @@ function bindPanel(info) {
   if (sb) sb.onclick = () => {
     const target = Math.max(10, Math.round(estimateCups(state, info) * 1.1));
     const before = state.cash;
-    stockFor(state, target, info);
+    stockKeepingRent(target, info);
     if (state.cash < before) { sfx.buy(); toast(`Spent ${money(before - state.cash, true)} on supplies`); } else if (makeable() >= target) toast('Already stocked for that.'); else { sfx.error(); toast('Not enough cash for more.'); }
     refresh(info);
   };
@@ -337,25 +347,61 @@ function bindPanel(info) {
     const [k, d] = b.dataset.help.split(':'); const st = state.stands[k];
     st.helpers = Math.max(0, Math.min(3, st.helpers + +d)); sfx.click(); refresh(info);
   }));
+  p.querySelectorAll('[data-sprice]').forEach((b) => (b.onclick = () => {
+    const [k, d] = b.dataset.sprice.split(':'); const st = state.stands[k];
+    const cur = priceAt(state, k);
+    st.price = round2(Math.max(0.1, Math.min(20, cur + +d * (cur >= 5 ? 0.25 : 0.05))));
+    sfx.click(); refresh(info);
+  }));
+  p.querySelectorAll('[data-sreset]').forEach((b) => (b.onclick = () => { state.stands[b.dataset.sreset].price = null; sfx.click(); refresh(info); }));
+  p.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.up;
+    if (buyUpgrade(state, k)) { sfx.achieve(); toast(`🏗️ ${LOCATIONS[k].name} is now a ${STAND_LEVELS[state.stands[k].level].toLowerCase()}`); refresh(info); } else sfx.error();
+  }));
   p.querySelectorAll('[data-eq]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.eq;
     if (buyEquip(state, k)) { sfx.achieve(); toast(`${EQUIPMENT[k].icon} Bought ${EQUIPMENT[k].name}`); refresh(info); } else sfx.error();
   }));
 }
 
+// buy supplies but keep enough cash back for today's rent and wages
+function stockKeepingRent(target, info) {
+  const reserve = Math.min(dailyCosts(state).total, Math.max(0, state.cash - starterCost(state, info)));
+  state.cash = round2(state.cash - reserve);
+  try { stockFor(state, target, info); } finally { state.cash = round2(state.cash + reserve); }
+}
+
 function tryOpen() {
   const info = today(state);
   if (makeable() === 0) {
+    if (state.cash < starterCost(state, info)) { sfx.error(); return offerLoan(); }
     const target = Math.max(10, Math.round(estimateCups(state, info) * 1.1));
     const before = state.cash;
-    stockFor(state, target, info);
-    if (makeable() === 0) { sfx.error(); toast('You need lemons, sugar, cups (and ice) to sell anything.'); refresh(info); return; }
+    stockKeepingRent(target, info);
+    if (makeable() === 0) {
+      sfx.error(); refresh(info);
+      if (state.cash < starterCost(state, info)) return offerLoan();
+      toast('You need lemons, sugar, cups (and ice) to sell anything.'); return;
+    }
     toast(`Stocked up for you: ${money(before - state.cash, true)} of supplies.`);
   }
   const costs = dailyCosts(state);
-  if (costs.total > 0 && state.cash < 0) { /* allowed: rent can push you negative */ }
+  if (costs.total > 0 && state.cash < costs.total) {
+    sfx.error();
+    toast(`Rent and wages today come to ${money(costs.total)}, but you have ${money(state.cash, true)}. Close a stand or send a helper home.`, 4200);
+    tab = 'stands'; renderMorning(); return;
+  }
   sfx.open();
   startDay();
+}
+
+function offerLoan() {
+  modal.innerHTML = `<div class="sheet"><h2>Out of money</h2>
+    <p class="sub">You can't afford enough supplies to open. Your family will lend you ${money(LOAN)}. Half of each profitable day goes to paying it back${state.mode === 'season' ? ', and anything still owed counts against your final score' : ''}.</p>
+    <div class="btns"><button class="btn primary" id="lYes">Borrow ${money(LOAN)}</button><button class="btn ghost" id="lNo">Not now</button></div></div>`;
+  modal.hidden = false;
+  $('#lYes').onclick = () => { takeLoan(state); save(); modal.hidden = true; sfx.buy(); renderMorning(); };
+  $('#lNo').onclick = () => { modal.hidden = true; };
 }
 
 // ---------- the day ----------
@@ -393,7 +439,7 @@ function startDay() {
     </div>`;
   const cv = $('#cv');
   const sc = createScene(cv);
-  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.price, gameday: summary.gameday, event: summary.event });
+  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.prices[view], gameday: summary.gameday, event: summary.event });
   setupScene();
   window.onresize = () => sc.resize();
 
@@ -410,13 +456,19 @@ function startDay() {
     view = b.dataset.view; screen.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x.dataset.view === view)); setupScene(); sfx.click();
   }));
   const feed = $('#feed');
-  const feedLines = [];
+  let lastFeed = 0;
   const addFeed = (ev) => {
+    // at high speed, keep the feed readable: at most ~6 new lines a second
+    const now = performance.now();
+    if (now - lastFeed < 160) return;
+    lastFeed = now;
     const R = REASONS[ev.reason];
     const where = stands.length > 1 ? LOCATIONS[ev.key].icon + ' ' : '';
-    feedLines.unshift(`<div class="${R.good ? 'good' : 'bad'}">${where}${R.emoji} ${R.text}${R.good ? ` <span style="color:var(--mint)">+${money(summary.price, true)}</span>` : ''}</div>`);
-    if (feedLines.length > 6) feedLines.length = 6;
-    feed.innerHTML = feedLines.join('');
+    const d = document.createElement('div');
+    d.className = R.good ? 'good' : 'bad';
+    d.innerHTML = `${where}${R.emoji} ${R.text}${ev.paid ? ` <span style="color:var(--mint)">+${money(ev.price, true)}</span>` : ''}`;
+    feed.prepend(d);
+    while (feed.children.length > 6) feed.lastChild.remove();
   };
   const finish = () => {
     stopLoops(); playing = null;
@@ -435,7 +487,7 @@ function startDay() {
       while (idx < events.length && events[idx].t <= t) {
         const ev = events[idx++];
         if (ev.paid) {
-          cups++; cash += summary.price; perStand[ev.key]++; left = Math.max(0, left - 1);
+          cups++; cash += ev.price; perStand[ev.key]++; left = Math.max(0, left - 1);
           if (ev.key === view) sfx.coin();
         } else if (ev.kind === 'no' && ev.key === view) sfx.sad();
         if (ev.key === view) sc.spawn(ev);
@@ -465,6 +517,7 @@ function setPaused(p) {
 // ---------- results ----------
 function showResults(R) {
   stopLoops();
+  if (!R.prices) { R.prices = {}; R.stands.forEach((k) => (R.prices[k] = R.price)); } // results saved by v1
   updateHud();
   const t = R.tally;
   const order = ['yum', 'good', 'ok', 'sour', 'sweet', 'watery', 'strong', 'warm', 'icy', 'pricey', 'soldout', 'line'];
@@ -480,12 +533,13 @@ function showResults(R) {
     <p class="sub">${W.icon} ${W.name}, ${R.temp}°F${fcChanged && !state.equip.radio ? ` (forecast said ${WEATHER[R.forecast.weather].name.toLowerCase()}, ${R.forecast.temp}°F)` : ''}${R.event ? ` · ${EVENTS[R.event].icon} ${EVENTS[R.event].name}` : ''}</p>
     <div class="big-profit ${R.profit >= 0 ? 'pos' : 'neg'}">${R.profit >= 0 ? '+' : ''}${money(R.profit, true)}</div>
     <div class="ledger">
-      <div class="stat-line"><span>${R.cups} cups × ${money(R.price, true)}</span><b>${money(R.revenue, true)}</b></div>
+      <div class="stat-line"><span>${R.cups} cups sold${R.stands.length === 1 ? ` × ${money(R.prices[R.stands[0]], true)}` : ''}</span><b>${money(R.revenue, true)}</b></div>
       <div class="stat-line"><span>Supplies bought this morning</span><b>-${money(R.supplies || 0, true)}</b></div>
+      ${R.repaid ? `<div class="stat-line"><span>Paid back to family (still owe ${money(R.debt, true)})</span><b>-${money(R.repaid, true)}</b></div>` : ''}
       ${R.rent ? `<div class="stat-line"><span>Rent</span><b>-${money(R.rent)}</b></div>` : ''}
       ${R.wages ? `<div class="stat-line"><span>Helper wages</span><b>-${money(R.wages)}</b></div>` : ''}
       <div class="stat-line"><span>Reputation</span><b class="${R.repDelta >= 0 ? 'pos' : 'neg'}">${Math.round(R.rep)} (${R.repDelta >= 0 ? '+' : ''}${R.repDelta})</b></div>
-      ${R.stands.length > 1 ? R.stands.map((k) => `<div class="stat-line"><span>${LOCATIONS[k].icon} ${LOCATIONS[k].name}</span><b>${R.perStand[k].cups} cups</b></div>`).join('') : ''}
+      ${R.stands.length > 1 ? R.stands.map((k) => `<div class="stat-line"><span>${LOCATIONS[k].icon} ${LOCATIONS[k].name} @ ${money(R.prices[k], true)}</span><b>${R.perStand[k].cups} cups · ${money(R.perStand[k].revenue)}</b></div>`).join('') : ''}
     </div>
     <p class="sub" style="margin:8px 0 0">${R.people} people walked by, ${R.stoppers} stopped. What they said:</p>
     <div class="bars">${bars || '<i style="color:var(--dim)">Nobody stopped.</i>'}</div>
@@ -518,7 +572,7 @@ function recordEndless() {
   const list = meta.scores.endless;
   let e = list.find((x) => x.runId === state.runId);
   if (!e) { e = { runId: state.runId, cash: 0, day: 0, date: new Date().toISOString().slice(0, 10) }; list.push(e); }
-  e.cash = Math.max(e.cash, state.cash); e.day = state.day - 1;
+  e.cash = Math.max(e.cash, worth(state)); e.day = state.day - 1;
   list.sort((a, b) => b.cash - a.cash); meta.scores.endless = list.slice(0, 10);
   saveMeta(); save();
 }
@@ -526,21 +580,22 @@ function recordEndless() {
 // ---------- season end ----------
 function showSeasonEnd() {
   stopLoops(); updateHud();
-  const medal = medalFor(state.cash);
+  const score = worth(state);
+  const medal = medalFor(score);
   if (!state.scored) {
     state.scored = true;
     meta.seasons++;
-    meta.scores.season.push({ cash: state.cash, medal, date: new Date().toISOString().slice(0, 10), cups: state.stats.cups, stands: Object.keys(state.owned).length });
+    meta.scores.season.push({ cash: score, medal, date: new Date().toISOString().slice(0, 10), cups: state.stats.cups, stands: Object.keys(state.owned).length });
     meta.scores.season.sort((a, b) => b.cash - a.cash);
     meta.scores.season = meta.scores.season.slice(0, 10);
     saveMeta(); save();
     checkAchievements(state.lastResult);
   }
-  const rank = meta.scores.season.findIndex((s) => s.cash === state.cash) + 1;
+  const rank = meta.scores.season.findIndex((s) => s.cash === score) + 1;
   screen.innerHTML = `<div class="title">
     <div class="medal">${medalEmoji(medal) || '🍋'}</div>
     <h1 style="font-size:34px">Season over!</h1>
-    <p class="tag">You finished with <b style="color:var(--mint)">${money(state.cash, true)}</b>, sold ${num(state.stats.cups)} cups and ended at ${Math.round(state.rep)} reputation.</p>
+    <p class="tag">You finished with <b style="color:var(--mint)">${money(score, true)}</b>${state.debt > 0 ? ` (after the ${money(state.debt, true)} you still owe)` : ''}, sold ${num(state.stats.cups)} cups and ended at ${Math.round(state.rep)} reputation.</p>
     <p class="tag">${medal ? `${medal[0].toUpperCase() + medal.slice(1)} medal!` : `Bronze needs ${money(TARGETS.bronze)}.`} ${rank ? `#${rank} on your score table.` : ''}<br>🥉 ${money(TARGETS.bronze)} · 🥈 ${money(TARGETS.silver)} · 🥇 ${money(TARGETS.gold)}</p>
     <div class="btns">
       <button class="btn primary" id="eNew">New season</button>

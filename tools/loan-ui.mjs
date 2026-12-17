@@ -1,0 +1,25 @@
+// Broke player path: node tools/loan-ui.mjs [url] [outdir]
+import { chromium } from 'playwright';
+const url = process.argv[2] || 'http://127.0.0.1:5391/play/lemonade-stand/';
+const out = process.argv[3] || '.';
+const browser = await chromium.launch({ args: ['--mute-audio'] });
+const page = await (await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true })).newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto(url);
+await page.evaluate(() => localStorage.setItem('lemonade-stand:save', JSON.stringify({ mode: 'season', seed: 3, day: 8, cash: 1.2, rep: 30, owned: { corner: true, park: true }, stands: { corner: { open: true, helpers: 0 }, park: { open: true, helpers: 1 } }, here: 'corner' })));
+await page.reload();
+await page.tap('#tContinue');
+await page.tap('#btnOpen');
+await page.waitForTimeout(400);
+await page.screenshot({ path: `${out}/loan-1.png` });
+console.log('cash before loan (nothing wasted):', await page.evaluate(() => __lemonade.state.cash));
+const offered = !!(await page.$('#lYes'));
+console.log('loan offered:', offered);
+await page.tap('#lYes');
+console.log('cash after loan', await page.evaluate(() => __lemonade.state.cash));
+await page.tap('#btnOpen'); // auto-stock keeps $23 back for park rent + helper await page.waitForTimeout(300); await page.tap('#btnSkip');
+await page.screenshot({ path: `${out}/loan-results.png` });
+console.log(await page.evaluate(() => ({ day: __lemonade.state.day, cash: __lemonade.state.cash, debt: __lemonade.state.debt })));
+await browser.close();
+console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no console errors');
