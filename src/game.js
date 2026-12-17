@@ -1,0 +1,636 @@
+import {
+  newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
+  SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
+  costPerCup, cupsPerPitcher, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
+} from './sim.js';
+import { ACHIEVEMENTS } from './achievements.js';
+import { createScene, drawTitleArt } from './scene.js';
+import { sfx, setMuted, isMuted } from './audio.js';
+
+const ID = 'lemonade-stand';
+const SAVE_KEY = ID + ':save';
+const META_KEY = ID + ':meta';
+const $ = (s) => document.querySelector(s);
+const screen = $('#screen'), modal = $('#modal'), hud = $('#hud');
+
+// ---------- formatting ----------
+export function money(v, cents) {
+  const neg = v < 0; v = Math.abs(v);
+  let s;
+  if (v >= 1e12) s = (v / 1e12).toFixed(2) + 'T';
+  else if (v >= 1e9) s = (v / 1e9).toFixed(2) + 'B';
+  else if (v >= 1e6) s = (v / 1e6).toFixed(2) + 'M';
+  else if (v >= 10000) s = Math.round(v).toLocaleString('en-US');
+  else if (v >= 1000 && !cents) s = Math.round(v).toLocaleString('en-US');
+  else s = !cents && Math.abs(v - Math.round(v)) < 0.005 ? String(Math.round(v)) : v.toFixed(2);
+  return (neg ? '-$' : '$') + s;
+}
+const num = (v) => (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 10000 ? Math.round(v / 1000) + 'k' : Math.round(v).toLocaleString('en-US'));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- persistence ----------
+let state = null;
+let meta = loadMeta();
+function loadMeta() {
+  let m = null;
+  try { m = JSON.parse(localStorage.getItem(META_KEY)); } catch { m = null; }
+  m = m && typeof m === 'object' ? m : {};
+  return {
+    v: 1, muted: false, ach: {}, scores: { season: [], endless: [] }, lifetimeCups: 0, seasons: 0, seenIntro: false, speed: 1,
+    ...m, scores: { season: [], endless: [], ...(m.scores || {}) }, ach: { ...(m.ach || {}) },
+  };
+}
+function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch {} }
+function loadState() {
+  try { return migrate(JSON.parse(localStorage.getItem(SAVE_KEY))); } catch { return null; }
+}
+function save() { if (state) try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch {} }
+
+setMuted(meta.muted);
+
+// ---------- HUD ----------
+function stars(rep) {
+  const n = rep / 20; let s = '';
+  for (let i = 1; i <= 5; i++) s += n >= i - 0.25 ? '★' : n >= i - 0.75 ? '⯪' : '☆';
+  return s;
+}
+function updateHud() {
+  if (!state) { hud.hidden = true; return; }
+  hud.hidden = false;
+  $('#hudDay').textContent = state.mode === 'season' ? `Day ${Math.min(state.day, SEASON_DAYS)} / ${SEASON_DAYS}` : `Day ${state.day} · Endless`;
+  $('#hudRep').textContent = stars(state.rep) + ' ' + Math.round(state.rep);
+  $('#hudCash').textContent = money(state.cash, true);
+  $('#btnMute').textContent = isMuted() ? '🔇' : '🔊';
+}
+$('#btnMute').onclick = () => { meta.muted = !isMuted(); setMuted(meta.muted); saveMeta(); updateHud(); if (!meta.muted) sfx.click(); };
+$('#btnPause').onclick = () => openMenu();
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), ms);
+}
+
+// ---------- achievements ----------
+function checkAchievements(summary) {
+  const got = [];
+  for (const a of ACHIEVEMENTS) {
+    if (meta.ach[a.id]) continue;
+    let ok = false;
+    try { ok = a.test(state, summary, meta); } catch { ok = false; }
+    if (ok) { meta.ach[a.id] = Date.now(); got.push(a); }
+  }
+  if (got.length) {
+    saveMeta();
+    got.forEach((a, i) => setTimeout(() => { toast(`🏆 ${a.name}: ${a.desc}`); sfx.achieve(); }, 400 + i * 2800));
+  }
+}
+
+// ---------- title ----------
+let titleRaf = 0;
+function renderTitle() {
+  stopLoops();
+  state = loadState();
+  hud.hidden = true;
+  const has = state && !state.over;
+  const best = meta.scores.season[0];
+  screen.innerHTML = `
+    <div class="title">
+      <canvas id="titleArt" width="220" height="170"></canvas>
+      <h1>Lemonade<br>Stand</h1>
+      <p class="tag">Read the forecast. Mix the perfect cup. Grow from one corner stand to the stadium gate.</p>
+      <div class="btns">
+        ${has ? `<button class="btn primary" id="tContinue">▶ Continue (${state.mode === 'season' ? 'Day ' + state.day + ' of ' + SEASON_DAYS : 'Endless day ' + state.day})</button>` : `<button class="btn primary" id="tPlay">▶ Play a season</button>`}
+        ${has ? `<button class="btn" id="tPlay">New 30-day season</button>` : ''}
+        <button class="btn" id="tEndless">♾ Endless summer</button>
+        <div class="small-row">
+          <button class="btn sm ghost" id="tScores">🏅 Scores</button>
+          <button class="btn sm ghost" id="tAch">🏆 ${Object.keys(meta.ach).length}/${ACHIEVEMENTS.length}</button>
+          <button class="btn sm ghost" id="tHelp">❓ How</button>
+        </div>
+      </div>
+      <div class="best">${best ? `Best season: ${money(best.cash)} ${medalEmoji(best.medal)}` : `Season goal: ${money(TARGETS.bronze)} for bronze`}</div>
+    </div>`;
+  const cv = $('#titleArt');
+  const sc = drawTitleArt(cv);
+  let last = performance.now(), acc = 0;
+  const loop = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; acc += dt;
+    if (acc > 0.9) { acc = 0; const r = Math.random(); sc.spawn({ kind: r < 0.5 ? 'pass' : 'buy', reason: r < 0.5 ? null : ['yum', 'good', 'yum'][(Math.random() * 3) | 0], paid: r >= 0.5 }); }
+    sc.update(dt); sc.draw(0.4);
+    titleRaf = requestAnimationFrame(loop);
+  };
+  titleRaf = requestAnimationFrame(loop);
+  const start = (mode) => {
+    if (has && !confirmReplace()) return;
+    state = newGame(mode); save(); sfx.open(); tab = 'supplies'; renderMorning();
+  };
+  if ($('#tContinue')) $('#tContinue').onclick = () => { sfx.click(); state.lastResult && state.pendingResults ? showResults(state.lastResult) : renderMorning(); };
+  $('#tPlay').onclick = () => start('season');
+  $('#tEndless').onclick = () => start('endless');
+  $('#tScores').onclick = () => openScores();
+  $('#tAch').onclick = () => openAchievements();
+  $('#tHelp').onclick = () => openHelp();
+}
+function confirmReplace() { return window.confirm('Start over? Your current run will be replaced.'); }
+const medalEmoji = (m) => ({ gold: '🥇', silver: '🥈', bronze: '🥉' }[m] || '');
+
+// ---------- morning ----------
+let tab = 'supplies';
+function renderMorning() {
+  stopLoops();
+  if (state.over) return showSeasonEnd();
+  updateHud();
+  const info = today(state);
+  const f = shownForecast(state, info);
+  const W = WEATHER[f.weather];
+  const cls = f.temp >= 95 ? 'hot' : f.weather === 'rain' || f.weather === 'storm' ? 'wet' : '';
+  const est = estimateCups(state, info);
+  const ev = info.event ? EVENTS[info.event] : null;
+  const firstDay = state.day === 1 && !state.history.length;
+  screen.innerHTML = `
+    <div class="morning">
+      <div class="forecast ${cls}">
+        <div class="fc-icon">${W.icon}</div>
+        <div class="fc-main">
+          <div class="fc-temp">${f.temp}°F · ${W.name}</div>
+          <div class="fc-sub">${state.equip.radio ? 'Weather radio: exact forecast' : 'Forecast (can change a little)'}</div>
+          ${ev ? `<div class="fc-event">${ev.icon} ${ev.name}: ${ev.desc}</div>` : ''}
+          ${info.gameday && state.owned.stadium ? `<div class="fc-event">🏟️ Game day at the stadium</div>` : ''}
+        </div>
+        <div class="fc-expect">Expect<b>~${est}</b>cups</div>
+      </div>
+      <div class="tip">💡 ${esc(tipFor(state))}</div>
+      <div class="tabs">
+        ${tabBtn('supplies', '🛒', 'Supplies')}${tabBtn('recipe', '🍋', 'Recipe')}${tabBtn('stands', '📍', 'Stands')}${tabBtn('shop', '🔧', 'Shop')}
+      </div>
+      <div class="panel" id="panel"></div>
+      <div class="go-bar">
+        <div class="go-info" id="goInfo"></div>
+        <button class="btn green" id="btnOpen">Open for the day ▶</button>
+      </div>
+    </div>`;
+  screen.querySelectorAll('.tab').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sfx.click(); renderMorning(); }));
+  $('#btnOpen').onclick = () => tryOpen();
+  renderPanel(info);
+  updateGoInfo(info);
+  if (firstDay && makeable() === 0) $('#stockBtn')?.classList.add('coach');
+}
+function tabBtn(id, icon, label) {
+  return `<button class="tab ${tab === id ? 'on' : ''}" data-tab="${id}"><span class="ti">${icon}</span>${label}</button>`;
+}
+
+function makeable(s = state) {
+  const r = s.recipe, inv = s.inv, cpp = cupsPerPitcher(s);
+  const pitchers = Math.min(r.lemons ? Math.floor(inv.lemons / r.lemons) : 99, r.sugar ? Math.floor(inv.sugar / r.sugar) : 99);
+  const iceCups = r.ice ? Math.floor(inv.ice / r.ice) : 9999;
+  return Math.max(0, Math.min(pitchers * cpp, inv.cups, iceCups));
+}
+function limiting() {
+  const r = state.recipe, inv = state.inv, cpp = cupsPerPitcher(state);
+  const opts = [['lemons', r.lemons ? Math.floor(inv.lemons / r.lemons) * cpp : 9999], ['sugar', r.sugar ? Math.floor(inv.sugar / r.sugar) * cpp : 9999], ['ice', r.ice ? Math.floor(inv.ice / r.ice) : 9999], ['cups', inv.cups]];
+  opts.sort((a, b) => a[1] - b[1]);
+  return opts[0][0];
+}
+function updateGoInfo(info = today(state)) {
+  const m = makeable();
+  const c = dailyCosts(state);
+  const open = openStands(state).length;
+  $('#goInfo').innerHTML = `<b>${m} cups</b>ready${c.total ? ` · ${money(c.total)} costs` : ''}${open > 1 ? `<br>${open} stands` : ''}`;
+}
+
+function renderPanel(info) {
+  const p = $('#panel');
+  if (tab === 'supplies') p.innerHTML = suppliesHtml(info);
+  else if (tab === 'recipe') p.innerHTML = recipeHtml(info);
+  else if (tab === 'stands') p.innerHTML = standsHtml(info);
+  else p.innerHTML = shopHtml();
+  bindPanel(info);
+}
+function refresh(info = today(state)) { save(); updateHud(); renderPanel(info); updateGoInfo(info); }
+
+function suppliesHtml(info) {
+  const prev = state.day > 1 ? dayInfo(state.seed, state.day - 1).prices : info.prices;
+  const est = estimateCups(state, info);
+  const target = Math.max(10, Math.round(est * 1.1));
+  const m = makeable();
+  let h = `<div class="row-card stockup-card">
+    <div class="stockup"><button class="btn primary" id="stockBtn">🛒 Stock up for ${target} cups</button></div>
+    <div class="enough" style="margin-top:8px">You can make <b>${m}</b> cups now${m > 0 ? ` (running out of <b>${SUPPLIES[limiting()].name.toLowerCase()}</b> first)` : ''}.</div>
+  </div>`;
+  for (const k of SUPPLY_KEYS) {
+    const S = SUPPLIES[k], pr = info.prices[k], pv = prev[k];
+    const trend = pr > pv * 1.02 ? '<span class="up">▲</span>' : pr < pv * 0.98 ? '<span class="down">▼</span>' : '';
+    h += `<div class="row-card">
+      <div class="sup-head"><span class="sup-icon">${S.icon}</span><div><div class="sup-name">${S.name}</div><div class="sup-have">You have ${num(state.inv[k])}</div></div>
+      <div class="sup-price">${trend} ${(pr * 100).toFixed(pr < 0.1 ? 1 : 0)}¢ per ${S.unit}${k === 'lemons' && !state.equip.fridge ? '<br>20% spoil overnight' : ''}${k === 'ice' ? `<br>${state.equip.cooler ? '40%' : 'all'} melts overnight` : ''}</div></div>
+      <div class="packs">${S.packs.map((n, i) => { const c = packPrice(info.prices, k, i); return `<button class="pack" data-buy="${k}:${i}" ${c > state.cash ? 'disabled' : ''}>${n}<small>${money(c, true)}</small></button>`; }).join('')}</div>
+    </div>`;
+  }
+  return h;
+}
+
+function recipeHtml(info) {
+  const r = state.recipe, f = shownForecast(state, info);
+  const ratio = r.lemons / Math.max(0.5, r.sugar);
+  const pos = Math.max(2, Math.min(98, 50 + (1.2 - ratio) / 0.9 * 50));
+  const strength = r.lemons <= 3 ? 'Weak' : r.lemons >= 7 ? 'Very strong' : r.lemons === 6 ? 'Strong' : r.lemons === 4 ? 'Light' : 'Just right';
+  const idealIce = Math.round(f.temp / 20);
+  const cost = costPerCup(state, info.prices);
+  const est = estimateCups(state, info);
+  const margin = r.price - cost;
+  return `<div class="row-card">
+    ${stepper('lemons', 'Lemons per pitcher', `Strength: ${strength}`, r.lemons)}
+    ${stepper('sugar', 'Sugar per pitcher', 'Balances the sour', r.sugar)}
+    <div class="meter"><i style="left:${pos}%"></i></div>
+    <div class="meter-l"><span>Sour</span><span>Balanced</span><span>Sweet</span></div>
+    ${stepper('ice', 'Ice cubes per cup', `For ${f.temp}°F, most people like about ${idealIce}`, r.ice)}
+    ${stepper('price', 'Price per cup', 'Hot days and a good reputation let you charge more', '$' + r.price.toFixed(2))}
+  </div>
+  <div class="row-card">
+    <div class="stat-line"><span>One pitcher makes</span><b>${cupsPerPitcher(state)} cups</b></div>
+    <div class="stat-line"><span>Cost per cup (today's prices)</span><b>${money(cost, true)}</b></div>
+    <div class="stat-line"><span>Profit per cup</span><b class="${margin >= 0 ? 'pos' : 'neg'}">${money(margin, true)}</b></div>
+    <div class="stat-line"><span>Expected sales at this price</span><b>~${est} cups</b></div>
+    <div class="stat-line"><span>Expected profit</span><b>~${money(est * margin - dailyCosts(state).total)}</b></div>
+  </div>`;
+}
+function stepper(key, label, sub, val) {
+  return `<div class="stepper"><div class="st-label"><b>${label}</b><small>${sub}</small></div>
+    <div class="st-ctrl"><button class="st-btn" data-step="${key}:-1" aria-label="Less ${label}">−</button><span class="st-val">${val}</span><button class="st-btn" data-step="${key}:1" aria-label="More ${label}">+</button></div></div>`;
+}
+
+function standsHtml(info) {
+  const f = shownForecast(state, info);
+  let h = '';
+  for (const k of LOCATION_KEYS) {
+    const L = LOCATIONS[k], owned = state.owned[k], st = state.stands[k];
+    const traffic = Math.round(expectedTraffic(state, k, f.weather, f.temp, info));
+    const hot = (info.event === 'marathon' && k === 'park') || (info.event === 'festival' && k === 'beach') || (info.event === 'parade' && k === 'corner') || (k === 'stadium' && info.gameday);
+    h += `<div class="row-card loc ${owned ? '' : 'locked'}"><div class="loc-icon">${L.icon}</div><div class="loc-main">
+      <b>${L.name}</b><p>${L.desc}</p>
+      <div class="loc-tags"><span class="tagp">👥 ~${traffic} today</span><span class="tagp">Rent ${money(L.rent)}/day open</span>${L.wealth > 1 ? `<span class="tagp">💰 pays ${Math.round((L.wealth - 1) * 100)}% more</span>` : ''}${hot ? '<span class="tagp hot">🔥 Busy today</span>' : ''}</div>`;
+    if (!owned) {
+      h += `<div class="loc-ctrl"><button class="btn sm primary" data-loc="${k}" ${state.cash < L.cost ? 'disabled' : ''}>Buy spot ${money(L.cost)}</button></div>`;
+    } else {
+      const here = state.here === k;
+      h += `<div class="loc-ctrl">
+        <button class="toggle ${st.open ? 'on' : ''}" data-open="${k}">${st.open ? '✓ Open' : 'Closed'}</button>
+        <button class="toggle ${here ? 'here' : ''}" data-here="${k}">${here ? '🧍 You work here' : 'Work here'}</button>
+        <span style="font-size:13px;color:var(--dim)">Helpers</span>
+        <button class="st-btn" style="width:34px;height:34px;font-size:18px" data-help="${k}:-1">−</button><b>${st.helpers}</b><button class="st-btn" style="width:34px;height:34px;font-size:18px" data-help="${k}:1">+</button>
+        <span style="font-size:12px;color:var(--dim)">${money(HELPER_WAGE)}/day each · serves ${Math.round(serveRate(state, k))}/hr</span>
+        ${st.open && !here && st.helpers === 0 ? '<div class="warn">⚠ Needs a helper to open (you work somewhere else).</div>' : ''}
+      </div>`;
+    }
+    h += `</div></div>`;
+  }
+  return h;
+}
+
+function shopHtml() {
+  return EQUIP_KEYS.map((k) => {
+    const E = EQUIPMENT[k], own = state.equip[k];
+    return `<div class="row-card eq"><div class="eq-icon">${E.icon}</div><div class="eq-main"><b>${E.name}</b><p>${E.desc}</p></div>
+      ${own ? '<span class="owned-tag">Owned ✓</span>' : `<button class="btn sm primary" data-eq="${k}" ${state.cash < E.cost ? 'disabled' : ''}>${money(E.cost)}</button>`}</div>`;
+  }).join('');
+}
+
+function bindPanel(info) {
+  const p = $('#panel');
+  p.querySelectorAll('[data-buy]').forEach((b) => (b.onclick = () => {
+    const [k, i] = b.dataset.buy.split(':');
+    if (buy(state, k, +i, info)) { sfx.buy(); refresh(info); } else sfx.error();
+  }));
+  const sb = $('#stockBtn');
+  if (sb) sb.onclick = () => {
+    const target = Math.max(10, Math.round(estimateCups(state, info) * 1.1));
+    const before = state.cash;
+    stockFor(state, target, info);
+    if (state.cash < before) { sfx.buy(); toast(`Spent ${money(before - state.cash, true)} on supplies`); } else if (makeable() >= target) toast('Already stocked for that.'); else { sfx.error(); toast('Not enough cash for more.'); }
+    refresh(info);
+  };
+  p.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => {
+    const [k, d] = b.dataset.step.split(':'); const dir = +d;
+    const r = state.recipe;
+    if (k === 'price') r.price = round2(Math.max(0.1, Math.min(20, r.price + dir * (r.price >= 5 ? 0.25 : 0.05))));
+    else if (k === 'lemons') r.lemons = Math.max(1, Math.min(12, r.lemons + dir));
+    else if (k === 'sugar') r.sugar = Math.max(0, Math.min(12, r.sugar + dir));
+    else if (k === 'ice') r.ice = Math.max(0, Math.min(10, r.ice + dir));
+    sfx.click(); refresh(info);
+  }));
+  p.querySelectorAll('[data-loc]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.loc;
+    if (buyLocation(state, k)) { sfx.achieve(); toast(`${LOCATIONS[k].icon} ${LOCATIONS[k].name} is yours! Open it with a helper, or work there yourself.`); state.stands[k].open = true; state.stands[k].helpers = 1; refresh(info); } else sfx.error();
+  }));
+  p.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.open, st = state.stands[k];
+    st.open = !st.open;
+    if (st.open && k !== state.here && st.helpers === 0) st.helpers = 1;
+    if (!openStands(state).length) { st.open = true; toast('At least one stand has to open.'); }
+    sfx.click(); refresh(info);
+  }));
+  p.querySelectorAll('[data-here]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.here; state.here = k; state.stands[k].open = true; sfx.click(); refresh(info);
+  }));
+  p.querySelectorAll('[data-help]').forEach((b) => (b.onclick = () => {
+    const [k, d] = b.dataset.help.split(':'); const st = state.stands[k];
+    st.helpers = Math.max(0, Math.min(3, st.helpers + +d)); sfx.click(); refresh(info);
+  }));
+  p.querySelectorAll('[data-eq]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.eq;
+    if (buyEquip(state, k)) { sfx.achieve(); toast(`${EQUIPMENT[k].icon} Bought ${EQUIPMENT[k].name}`); refresh(info); } else sfx.error();
+  }));
+}
+
+function tryOpen() {
+  const info = today(state);
+  if (makeable() === 0) {
+    const target = Math.max(10, Math.round(estimateCups(state, info) * 1.1));
+    const before = state.cash;
+    stockFor(state, target, info);
+    if (makeable() === 0) { sfx.error(); toast('You need lemons, sugar, cups (and ice) to sell anything.'); refresh(info); return; }
+    toast(`Stocked up for you: ${money(before - state.cash, true)} of supplies.`);
+  }
+  const costs = dailyCosts(state);
+  if (costs.total > 0 && state.cash < 0) { /* allowed: rent can push you negative */ }
+  sfx.open();
+  startDay();
+}
+
+// ---------- the day ----------
+let dayRaf = 0, playing = null;
+function stopLoops() { cancelAnimationFrame(titleRaf); cancelAnimationFrame(dayRaf); titleRaf = dayRaf = 0; window.onresize = null; }
+
+function startDay() {
+  stopLoops();
+  const leftAtOpen = makeable();
+  const startCash = state.cash, startRep = state.rep;
+  const { events, summary } = runDay(state);
+  state.pendingResults = true;
+  meta.lifetimeCups += summary.cups;
+  save(); saveMeta();
+  updateHud();
+  // during playback the HUD shows the day being played and counts cash up from the morning amount
+  $('#hudDay').textContent = state.mode === 'season' ? `Day ${summary.day} / ${SEASON_DAYS}` : `Day ${summary.day} · Endless`;
+  $('#hudCash').textContent = money(startCash, true);
+  $('#hudRep').textContent = stars(startRep) + ' ' + Math.round(startRep);
+  const stands = summary.stands;
+  let view = stands.includes(state.here) ? state.here : stands[0];
+  screen.innerHTML = `
+    <div class="day">
+      ${stands.length > 1 ? `<div class="stand-tabs">${stands.map((k) => `<button class="stand-tab ${k === view ? 'on' : ''}" data-view="${k}">${LOCATIONS[k].icon} ${LOCATIONS[k].name} <span data-sc="${k}">0</span></button>`).join('')}</div>` : ''}
+      <div class="scene-wrap"><canvas id="cv"></canvas><div class="clock" id="clock">9:00 AM</div><div class="paused-tag" id="pausedTag" hidden>Paused</div></div>
+      <div class="day-stats">
+        <div class="ds"><b id="dsCups">0</b><span>cups sold</span></div>
+        <div class="ds"><b id="dsCash">$0</b><span>taken in</span></div>
+        <div class="ds"><b id="dsLeft">${leftAtOpen}</b><span>cups left</span></div>
+      </div>
+      <div class="feed" id="feed"></div>
+      <div class="speed-bar">
+        <button class="btn" data-speed="1">1×</button><button class="btn" data-speed="2">2×</button><button class="btn" data-speed="4">4×</button><button class="btn" id="btnSkip">Skip ⏭</button>
+      </div>
+    </div>`;
+  const cv = $('#cv');
+  const sc = createScene(cv);
+  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.price, gameday: summary.gameday, event: summary.event });
+  setupScene();
+  window.onresize = () => sc.resize();
+
+  const DURATION = 32; // seconds at 1x
+  let t = 0, idx = 0, cups = 0, cash = 0;
+  const perStand = {}; stands.forEach((k) => (perStand[k] = 0));
+  let left = leftAtOpen;
+  let speed = meta.speed || 1;
+  playing = { paused: false };
+  const markSpeed = () => screen.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed === speed));
+  markSpeed();
+  screen.querySelectorAll('[data-speed]').forEach((b) => (b.onclick = () => { speed = +b.dataset.speed; meta.speed = speed; saveMeta(); markSpeed(); sfx.click(); }));
+  screen.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => {
+    view = b.dataset.view; screen.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x.dataset.view === view)); setupScene(); sfx.click();
+  }));
+  const feed = $('#feed');
+  const feedLines = [];
+  const addFeed = (ev) => {
+    const R = REASONS[ev.reason];
+    const where = stands.length > 1 ? LOCATIONS[ev.key].icon + ' ' : '';
+    feedLines.unshift(`<div class="${R.good ? 'good' : 'bad'}">${where}${R.emoji} ${R.text}${R.good ? ` <span style="color:var(--mint)">+${money(summary.price, true)}</span>` : ''}</div>`);
+    if (feedLines.length > 6) feedLines.length = 6;
+    feed.innerHTML = feedLines.join('');
+  };
+  const finish = () => {
+    stopLoops(); playing = null;
+    state.pendingResults = true; save();
+    sfx.close();
+    showResults(summary);
+  };
+  $('#btnSkip').onclick = () => { sfx.click(); finish(); };
+
+  let last = performance.now();
+  const loop = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (!playing) return;
+    if (!playing.paused) {
+      t += (dt * speed) / DURATION;
+      while (idx < events.length && events[idx].t <= t) {
+        const ev = events[idx++];
+        if (ev.paid) {
+          cups++; cash += summary.price; perStand[ev.key]++; left = Math.max(0, left - 1);
+          if (ev.key === view) sfx.coin();
+        } else if (ev.kind === 'no' && ev.key === view) sfx.sad();
+        if (ev.key === view) sc.spawn(ev);
+        if (ev.kind !== 'pass' && (ev.key === view || Math.random() < 0.3)) addFeed(ev);
+      }
+      sc.update(dt * speed);
+      const hour = OPEN_HOUR + Math.min(1, t) * HOURS;
+      const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60 / 15) * 15;
+      $('#clock').textContent = `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`;
+      $('#hudCash').textContent = money(startCash + cash, true);
+      $('#dsCups').textContent = cups; $('#dsCash').textContent = money(cash, true); $('#dsLeft').textContent = left;
+      stands.forEach((k) => { const e = screen.querySelector(`[data-sc="${k}"]`); if (e) e.textContent = perStand[k]; });
+      if (t >= 1.02) return finish();
+    }
+    sc.draw(Math.min(1, t));
+    dayRaf = requestAnimationFrame(loop);
+  };
+  dayRaf = requestAnimationFrame(loop);
+}
+
+function setPaused(p) {
+  if (!playing) return;
+  playing.paused = p;
+  const tag = $('#pausedTag'); if (tag) tag.hidden = !p;
+}
+
+// ---------- results ----------
+function showResults(R) {
+  stopLoops();
+  updateHud();
+  const t = R.tally;
+  const order = ['yum', 'good', 'ok', 'sour', 'sweet', 'watery', 'strong', 'warm', 'icy', 'pricey', 'soldout', 'line'];
+  const maxT = Math.max(1, ...order.map((k) => t[k] || 0));
+  const bars = order.filter((k) => t[k] > 0).map((k) => {
+    const Rr = REASONS[k];
+    return `<div class="bar"><span>${Rr.emoji} ${Rr.text}</span><div class="track"><div class="fill" style="width:${(t[k] / maxT) * 100}%;background:${Rr.good ? 'var(--mint)' : k === 'pricey' ? 'var(--orange)' : 'var(--red)'}"></div></div><b>${t[k]}</b></div>`;
+  }).join('');
+  const W = WEATHER[R.weather];
+  const fcChanged = R.forecast.weather !== R.weather || Math.abs(R.forecast.temp - R.temp) >= 3;
+  modal.innerHTML = `<div class="sheet">
+    <h2>Day ${R.day} results</h2>
+    <p class="sub">${W.icon} ${W.name}, ${R.temp}°F${fcChanged && !state.equip.radio ? ` (forecast said ${WEATHER[R.forecast.weather].name.toLowerCase()}, ${R.forecast.temp}°F)` : ''}${R.event ? ` · ${EVENTS[R.event].icon} ${EVENTS[R.event].name}` : ''}</p>
+    <div class="big-profit ${R.profit >= 0 ? 'pos' : 'neg'}">${R.profit >= 0 ? '+' : ''}${money(R.profit, true)}</div>
+    <div class="ledger">
+      <div class="stat-line"><span>${R.cups} cups × ${money(R.price, true)}</span><b>${money(R.revenue, true)}</b></div>
+      <div class="stat-line"><span>Supplies bought this morning</span><b>-${money(R.supplies || 0, true)}</b></div>
+      ${R.rent ? `<div class="stat-line"><span>Rent</span><b>-${money(R.rent)}</b></div>` : ''}
+      ${R.wages ? `<div class="stat-line"><span>Helper wages</span><b>-${money(R.wages)}</b></div>` : ''}
+      <div class="stat-line"><span>Reputation</span><b class="${R.repDelta >= 0 ? 'pos' : 'neg'}">${Math.round(R.rep)} (${R.repDelta >= 0 ? '+' : ''}${R.repDelta})</b></div>
+      ${R.stands.length > 1 ? R.stands.map((k) => `<div class="stat-line"><span>${LOCATIONS[k].icon} ${LOCATIONS[k].name}</span><b>${R.perStand[k].cups} cups</b></div>`).join('') : ''}
+    </div>
+    <p class="sub" style="margin:8px 0 0">${R.people} people walked by, ${R.stoppers} stopped. What they said:</p>
+    <div class="bars">${bars || '<i style="color:var(--dim)">Nobody stopped.</i>'}</div>
+    <p class="sub">${R.spoiled ? `🍋 ${R.spoiled} lemons spoiled overnight. ` : ''}${R.melted ? `🧊 ${R.melted} ice cubes melted.` : ''}</p>
+    ${historyChart()}
+    <div class="btns"><button class="btn primary" id="btnNext">${state.over ? 'See season results ▶' : 'Next morning ▶'}</button></div>
+  </div>`;
+  modal.hidden = false;
+  $('#btnNext').onclick = () => {
+    sfx.click(); modal.hidden = true; state.pendingResults = false; save();
+    checkAchievements(R);
+    recordEndless();
+    renderMorning();
+  };
+}
+
+function historyChart() {
+  const h = state.history.slice(-30);
+  if (h.length < 2) return '';
+  const max = Math.max(...h.map((d) => d.profit), 1), min = Math.min(0, ...h.map((d) => d.profit));
+  const W = 300, H = 80, bw = W / h.length;
+  const y = (v) => H - ((v - min) / (max - min || 1)) * (H - 6) - 3;
+  const bars = h.map((d, i) => `<rect x="${i * bw + 1}" y="${Math.min(y(d.profit), y(0))}" width="${bw - 2}" height="${Math.max(1, Math.abs(y(d.profit) - y(0)))}" rx="2" fill="${d.profit >= 0 ? '#5fd068' : '#ff6b6b'}"/>`).join('');
+  return `<p class="sub" style="margin:6px 0 2px">Daily profit, last ${h.length} days</p><svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${bars}<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#4a3b78"/></svg>`;
+}
+
+function recordEndless() {
+  if (state.mode !== 'endless') return;
+  if (!state.runId) state.runId = Date.now();
+  const list = meta.scores.endless;
+  let e = list.find((x) => x.runId === state.runId);
+  if (!e) { e = { runId: state.runId, cash: 0, day: 0, date: new Date().toISOString().slice(0, 10) }; list.push(e); }
+  e.cash = Math.max(e.cash, state.cash); e.day = state.day - 1;
+  list.sort((a, b) => b.cash - a.cash); meta.scores.endless = list.slice(0, 10);
+  saveMeta(); save();
+}
+
+// ---------- season end ----------
+function showSeasonEnd() {
+  stopLoops(); updateHud();
+  const medal = medalFor(state.cash);
+  if (!state.scored) {
+    state.scored = true;
+    meta.seasons++;
+    meta.scores.season.push({ cash: state.cash, medal, date: new Date().toISOString().slice(0, 10), cups: state.stats.cups, stands: Object.keys(state.owned).length });
+    meta.scores.season.sort((a, b) => b.cash - a.cash);
+    meta.scores.season = meta.scores.season.slice(0, 10);
+    saveMeta(); save();
+    checkAchievements(state.lastResult);
+  }
+  const rank = meta.scores.season.findIndex((s) => s.cash === state.cash) + 1;
+  screen.innerHTML = `<div class="title">
+    <div class="medal">${medalEmoji(medal) || '🍋'}</div>
+    <h1 style="font-size:34px">Season over!</h1>
+    <p class="tag">You finished with <b style="color:var(--mint)">${money(state.cash, true)}</b>, sold ${num(state.stats.cups)} cups and ended at ${Math.round(state.rep)} reputation.</p>
+    <p class="tag">${medal ? `${medal[0].toUpperCase() + medal.slice(1)} medal!` : `Bronze needs ${money(TARGETS.bronze)}.`} ${rank ? `#${rank} on your score table.` : ''}<br>🥉 ${money(TARGETS.bronze)} · 🥈 ${money(TARGETS.silver)} · 🥇 ${money(TARGETS.gold)}</p>
+    <div class="btns">
+      <button class="btn primary" id="eNew">New season</button>
+      <button class="btn" id="eKeep">Keep playing (endless)</button>
+      <button class="btn ghost" id="eScores">Score table</button>
+      <button class="btn ghost" id="eTitle">Title screen</button>
+    </div></div>`;
+  $('#eNew').onclick = () => { state = newGame('season'); save(); tab = 'supplies'; renderMorning(); };
+  $('#eKeep').onclick = () => { state.mode = 'endless'; state.over = false; state.runId = Date.now(); save(); renderMorning(); };
+  $('#eScores').onclick = () => openScores();
+  $('#eTitle').onclick = () => renderTitle();
+}
+
+// ---------- menus ----------
+function openMenu() {
+  const inDay = !!playing;
+  setPaused(true);
+  modal.innerHTML = `<div class="sheet"><h2>Paused</h2><p class="sub">${state ? (state.mode === 'season' ? `Season · day ${Math.min(state.day, SEASON_DAYS)} of ${SEASON_DAYS}` : `Endless · day ${state.day}`) : ''}</p>
+    <div class="btns">
+      <button class="btn primary" id="mResume">Resume</button>
+      <button class="btn" id="mHelp">How to play</button>
+      <button class="btn" id="mAch">Achievements (${Object.keys(meta.ach).length}/${ACHIEVEMENTS.length})</button>
+      <button class="btn" id="mScores">Score table</button>
+      <button class="btn" id="mMute">${isMuted() ? '🔇 Sound off' : '🔊 Sound on'}</button>
+      <button class="btn ghost" id="mTitle">Save and go to title</button>
+    </div></div>`;
+  modal.hidden = false;
+  $('#mResume').onclick = () => { modal.hidden = true; setPaused(false); };
+  $('#mHelp').onclick = () => openHelp(true);
+  $('#mAch').onclick = () => openAchievements(true);
+  $('#mScores').onclick = () => openScores(true);
+  $('#mMute').onclick = () => { meta.muted = !isMuted(); setMuted(meta.muted); saveMeta(); updateHud(); openMenu(); };
+  $('#mTitle').onclick = () => {
+    modal.hidden = true;
+    if (inDay) { playing = null; state.pendingResults = true; }
+    save(); renderTitle();
+  };
+}
+function backBtn(fromMenu) { return `<div class="btns"><button class="btn primary" id="mBack">${fromMenu ? 'Back' : 'Close'}</button></div>`; }
+function bindBack(fromMenu) { $('#mBack').onclick = () => { if (fromMenu) openMenu(); else modal.hidden = true; }; }
+
+function openHelp(fromMenu) {
+  modal.innerHTML = `<div class="sheet help"><h2>How to play</h2>
+    <p><b>Each morning</b> read the forecast, buy supplies, set your recipe and price, then open the stand.</p>
+    <p><b>Recipe.</b> Lemons and sugar go in each pitcher (10 cups). Most people like about 5 lemons to 4 sugar. Hotter days want more ice per cup.</p>
+    <p><b>Price.</b> Hot days, rich crowds and a good reputation let you charge more. Watch for "Too pricey".</p>
+    <p><b>Customers tell you why.</b> "Too sour", "Watery", "It's warm!", "Sold out", "Line's too long". The morning tip reads yesterday's complaints for you.</p>
+    <p><b>Reputation</b> carries over. Happy customers bring more people and let you raise prices. Selling out or long lines hurt it.</p>
+    <p><b>Supplies spoil.</b> Ice melts overnight and 20% of lemons go bad, unless you own a cooler or fridge.</p>
+    <p><b>Grow.</b> Buy new spots (park, boardwalk, stadium). You work one stand; every other open stand needs a helper. Extra helpers serve faster.</p>
+    <p><b>Events.</b> Heatwaves, marathons, festivals, parades and game days bring crowds to certain places. Glut and shortage days change supply prices.</p>
+    <p><b>Season:</b> ${SEASON_DAYS} days. Finish with ${money(TARGETS.bronze)} for bronze, ${money(TARGETS.silver)} for silver and ${money(TARGETS.gold)} for gold. <b>Endless</b> never ends, and the town keeps growing.</p>
+    <p><b>Keys:</b> Enter opens the stand or goes to the next day, Space pauses, 1/2/4 set speed, M mutes.</p>
+    ${backBtn(fromMenu)}</div>`;
+  modal.hidden = false; bindBack(fromMenu);
+}
+function openAchievements(fromMenu) {
+  modal.innerHTML = `<div class="sheet"><h2>Achievements</h2><p class="sub">${Object.keys(meta.ach).length} of ${ACHIEVEMENTS.length} unlocked</p>
+    <div class="ach-grid">${ACHIEVEMENTS.map((a) => `<div class="ach ${meta.ach[a.id] ? 'got' : ''}"><span class="ai">${a.icon}</span><b>${a.name}</b>${a.desc}</div>`).join('')}</div>
+    ${backBtn(fromMenu)}</div>`;
+  modal.hidden = false; bindBack(fromMenu);
+}
+function openScores(fromMenu) {
+  const s = meta.scores.season, e = meta.scores.endless;
+  modal.innerHTML = `<div class="sheet"><h2>Score table</h2>
+    <p class="sub">30-day seasons (final cash)</p>
+    ${s.length ? `<table class="scores"><tr><th>#</th><th>Cash</th><th>Medal</th><th>Cups</th><th>Date</th></tr>${s.map((x, i) => `<tr><td>${i + 1}</td><td>${money(x.cash)}</td><td>${medalEmoji(x.medal) || '–'}</td><td>${num(x.cups || 0)}</td><td>${x.date}</td></tr>`).join('')}</table>` : '<p class="sub">No finished seasons yet.</p>'}
+    <p class="sub" style="margin-top:14px">Endless (best cash)</p>
+    ${e.length ? `<table class="scores"><tr><th>#</th><th>Best cash</th><th>Days</th><th>Date</th></tr>${e.map((x, i) => `<tr><td>${i + 1}</td><td>${money(x.cash)}</td><td>${x.day}</td><td>${x.date}</td></tr>`).join('')}</table>` : '<p class="sub">No endless runs yet.</p>'}
+    <p class="sub" style="margin-top:12px">Lifetime cups sold: ${num(meta.lifetimeCups)}</p>
+    ${backBtn(fromMenu)}</div>`;
+  modal.hidden = false; bindBack(fromMenu);
+}
+
+// ---------- keyboard ----------
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'm') { $('#btnMute').click(); return; }
+  if (k === ' ' && playing) { e.preventDefault(); if (modal.hidden) openMenu(); else { modal.hidden = true; setPaused(false); } return; }
+  if (k === 'escape') { if (!modal.hidden && !$('#btnNext')) { modal.hidden = true; setPaused(false); } else if (state && modal.hidden) openMenu(); return; }
+  if (k === 'enter') {
+    if (!modal.hidden && $('#btnNext')) { $('#btnNext').click(); e.preventDefault(); }
+    else if (modal.hidden && $('#btnOpen')) { $('#btnOpen').click(); e.preventDefault(); }
+  }
+  if (playing && ['1', '2', '4'].includes(k)) screen.querySelector(`[data-speed="${k}"]`)?.click();
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && playing && !playing.paused) openMenu(); });
+
+// test hook
+window.__lemonade = { get state() { return state; }, get meta() { return meta; }, money };
+
+renderTitle();

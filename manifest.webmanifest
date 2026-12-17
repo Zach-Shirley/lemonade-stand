@@ -1,0 +1,10 @@
+{
+  "name": "Lemonade Stand",
+  "short_name": "Lemonade",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1d1630",
+  "theme_color": "#1d1630",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

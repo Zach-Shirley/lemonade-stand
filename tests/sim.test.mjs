@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { newGame, runDay, migrate, dayInfo, stockFor, buyLocation, SEASON_DAYS, TARGETS } from '../src/sim.js';
+import { naiveTurn, casualTurn, smartTurn, playSeason } from '../src/bots.js';
+import { ACHIEVEMENTS } from '../src/achievements.js';
+
+test('days are deterministic per seed', () => {
+  assert.deepEqual(dayInfo(42, 7), dayInfo(42, 7));
+  const a = playSeason(smartTurn, 5), b = playSeason(smartTurn, 5);
+  assert.equal(a.cash, b.cash);
+});
+
+test('first two days are friendly', () => {
+  for (let seed = 1; seed < 200; seed++) {
+    assert.equal(dayInfo(seed, 1).actual.weather, 'sunny');
+    assert.ok(['sunny', 'partly'].includes(dayInfo(seed, 2).actual.weather));
+  }
+});
+
+test('a season ends after 30 days', () => {
+  const s = playSeason(casualTurn, 3);
+  assert.equal(s.over, true);
+  assert.equal(s.history.length, SEASON_DAYS);
+});
+
+test('good play beats naive play by a wide margin (100 seeds)', () => {
+  const med = (turn) => { const c = []; for (let i = 1; i <= 100; i++) c.push(playSeason(turn, i * 7331).cash); c.sort((x, y) => x - y); return c[50]; };
+  const n = med(naiveTurn), c = med(casualTurn), sm = med(smartTurn);
+  assert.ok(sm > n * 2.5, `smart ${sm} vs naive ${n}`);
+  assert.ok(c > n, `casual ${c} vs naive ${n}`);
+  assert.ok(n < TARGETS.bronze, 'naive play should not medal');
+  assert.ok(sm >= TARGETS.bronze, 'smart play should reach bronze at the median');
+});
+
+test('selling out and bad recipes are reported as reasons', () => {
+  const s = newGame('season', 11);
+  s.recipe = { lemons: 9, sugar: 1, ice: 0, price: 0.5 };
+  stockFor(s, 15);
+  const { summary } = runDay(s);
+  assert.ok(summary.tally.soldout > 0);
+  assert.ok(summary.tally.sour > 0);
+});
+
+test('old and partial saves migrate', () => {
+  const old = { mode: 'season', seed: 9, day: 4, cash: 55, inv: { lemons: 3 }, owned: { corner: true }, here: 'beach' };
+  const m = migrate(old);
+  assert.equal(m.day, 4); assert.equal(m.inv.sugar, 0); assert.equal(m.here, 'corner');
+  assert.ok(m.stats && m.spent && m.recipe.price > 0);
+  runDay(m); assert.equal(m.day, 5);
+  assert.equal(migrate(null), null);
+});
+
+test('extra stands need a helper', () => {
+  const s = newGame('season', 2); s.cash = 1000;
+  assert.ok(buyLocation(s, 'park'));
+  s.stands.park.open = true; s.stands.park.helpers = 0;
+  stockFor(s, 50);
+  assert.deepEqual(runDay(s).summary.stands, ['corner']);
+});
+
+test('at least 15 achievements with unique ids', () => {
+  assert.ok(ACHIEVEMENTS.length >= 15);
+  assert.equal(new Set(ACHIEVEMENTS.map((a) => a.id)).size, ACHIEVEMENTS.length);
+});

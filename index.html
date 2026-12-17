@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d1630">
+<meta name="description" content="Lemonade Stand: a day-by-day business sim. Read the forecast, set your recipe and price, and grow from one corner stand to the stadium.">
+<title>Lemonade Stand</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="hud" hidden>
+    <div class="hud-l">
+      <div class="hud-day" id="hudDay">Day 1</div>
+      <div class="hud-rep" id="hudRep" title="Reputation"></div>
+    </div>
+    <div class="hud-cash" id="hudCash">$0</div>
+    <div class="hud-r">
+      <button class="icon-btn" id="btnMute" aria-label="Mute">🔊</button>
+      <button class="icon-btn" id="btnPause" aria-label="Pause and menu">⏸</button>
+    </div>
+  </header>
+  <main id="screen"></main>
+  <div id="modal" class="modal" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+</div>
+<script type="module" src="src/game.js"></script>
+</body>
+</html>
