@@ -1,7 +1,7 @@
 import {
   newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
   SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
-  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
+  costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
   STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
   takeLoan, worth, starterCost, LOAN,
   HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
@@ -215,10 +215,11 @@ function suppliesHtml(info) {
   for (const k of SUPPLY_KEYS) {
     const S = SUPPLIES[k], pr = info.prices[k], pv = prev[k];
     if (S.drink && !drinkOwned(state, S.drink) && !state.inv[k]) continue;
+    if (S.snack && !state.cookies.owned && !state.inv[k]) continue;
     const trend = pr > pv * 1.02 ? '<span class="up">▲</span>' : pr < pv * 0.98 ? '<span class="down">▼</span>' : '';
     h += `<div class="row-card">
       <div class="sup-head"><span class="sup-icon">${S.icon}</span><div><div class="sup-name">${S.name}</div><div class="sup-have">You have ${num(state.inv[k])}</div></div>
-      <div class="sup-price">${trend} ${(pr * 100).toFixed(pr < 0.1 ? 1 : 0)}¢ per ${S.unit}${k === 'lemons' && !state.equip.fridge ? '<br>20% spoil overnight' : ''}${k === 'berries' ? `<br>${state.equip.fridge ? '10%' : '25%'} spoil overnight` : ''}${k === 'ice' ? `<br>${state.equip.cooler ? '40%' : 'all'} melts overnight` : ''}</div></div>
+      <div class="sup-price">${trend} ${(pr * 100).toFixed(pr < 0.1 ? 1 : 0)}¢ per ${S.unit}${k === 'lemons' && !state.equip.fridge ? '<br>20% spoil overnight' : ''}${k === 'berries' ? `<br>${state.equip.fridge ? '10%' : '25%'} spoil overnight` : ''}${k === 'ice' ? `<br>${state.equip.cooler ? '40%' : 'all'} melts overnight` : ''}${k === 'cookies' ? '<br>30% go stale overnight' : ''}</div></div>
       <div class="packs">${S.packs.map((n, i) => { const c = packPrice(info.prices, k, i); return `<button class="pack" data-buy="${k}:${i}" ${c > state.cash ? 'disabled' : ''}>${n}<small>${money(c, true)}</small></button>`; }).join('')}</div>
     </div>`;
   }
@@ -230,7 +231,8 @@ function recipeHtml(info) {
   const f = shownForecast(state, info);
   const d = drinkOwned(state, recipeDrink) ? recipeDrink : recipeDrink;
   const D = DRINKS[d], r = recipeOf(state, d);
-  const chips = `<div class="drink-chips">${DRINK_KEYS.map((k) => `<button class="drink-chip ${k === d ? 'on' : ''} ${drinkOwned(state, k) ? '' : 'locked'}" data-drink="${k}">${DRINKS[k].icon} ${DRINKS[k].short}${drinkOwned(state, k) && recipeOf(state, k).on !== false && menu(state).includes(k) ? ' ✓' : ''}</button>`).join('')}</div>`;
+  const chips = `<div class="drink-chips">${DRINK_KEYS.map((k) => `<button class="drink-chip ${k === d ? 'on' : ''} ${drinkOwned(state, k) ? '' : 'locked'}" data-drink="${k}">${DRINKS[k].icon} ${DRINKS[k].short}${drinkOwned(state, k) && recipeOf(state, k).on !== false && menu(state).includes(k) ? ' ✓' : ''}</button>`).join('')}<button class="drink-chip ${recipeDrink === 'cookies' ? 'on' : ''} ${state.cookies.owned ? '' : 'locked'}" data-drink="cookies">🍪 Cookies${cookiesOn(state) ? ' ✓' : ''}</button></div>`;
+  if (recipeDrink === 'cookies') return chips + cookiesHtml(info);
   if (!drinkOwned(state, d)) {
     return chips + `<div class="row-card"><div class="eq"><div class="eq-icon">${D.icon}</div><div class="eq-main"><b>${D.name}</b><p>${D.desc}</p></div></div>
       <p class="sub" style="margin:10px 0">Every passerby has a favorite drink. People who find theirs on your menu stop more often and pay more for it.</p>
@@ -272,6 +274,26 @@ function recipeHtml(info) {
     <div class="stat-line"><span>Profit per cup</span><b class="${margin >= 0 ? 'pos' : 'neg'}">${money(margin, true)}</b></div>
     <div class="stat-line"><span>Expected sales today</span><b>~${Math.round(mixTot)} cups${Object.keys(mix).length > 1 ? ` (${Object.entries(mix).map(([k, v]) => `${DRINKS[k].icon} ${Math.round(v)}`).join(' ')})` : ''}</b></div>
     <div class="stat-line"><span>Expected profit</span><b>~${money(expProfit)}</b></div>
+  </div>`;
+}
+function cookiesHtml(info) {
+  const c = state.cookies;
+  if (!c.owned) {
+    return `<div class="row-card"><div class="eq"><div class="eq-icon">🍪</div><div class="eq-main"><b>Cookies on the side</b><p>A deal with the bakery: sell cookies next to your drinks. Customers who buy a drink often add one, most at lunchtime, on cool days and on busy event days. On cool days a full cookie jar makes a few more people stop.</p></div></div>
+      <button class="btn primary" style="width:100%;margin-top:10px" data-buycookies ${state.cash < COOKIE.cost ? 'disabled' : ''}>Start selling cookies · ${money(COOKIE.cost)}</button></div>`;
+  }
+  const cost = info.prices.cookies;
+  const est = expectedCookies(state, estimateCups(state, info), info);
+  return `<div class="row-card">
+    <div class="loc-ctrl" style="margin:0 0 6px"><button class="toggle ${c.on ? 'on' : ''}" data-cookieon>${c.on ? '✓ Selling cookies today' : 'Not selling cookies'}</button></div>
+    ${stepper('cookies:price', 'Price per cookie', 'Most people pay a little less for a cookie than for a lemonade', '$' + c.price.toFixed(2))}
+  </div>
+  <div class="row-card">
+    <div class="stat-line"><span>Bakery price today</span><b>${money(cost, true)} each</b></div>
+    <div class="stat-line"><span>Profit per cookie</span><b class="${c.price - cost >= 0 ? 'pos' : 'neg'}">${money(c.price - cost, true)}</b></div>
+    <div class="stat-line"><span>Expected cookie sales today</span><b>~${c.on ? est : 0}</b></div>
+    <div class="stat-line"><span>In the jar</span><b>${num(state.inv.cookies)}</b></div>
+    <p class="sub" style="margin:6px 0 0">Buy cookies in Supplies ("Stock up" includes them). About a third of leftovers go stale overnight.</p>
   </div>`;
 }
 function stepper(key, label, sub, val) {
@@ -336,7 +358,7 @@ function bindPanel(info) {
   };
   p.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => {
     const [d, k, dd] = b.dataset.step.split(':'); const dir = +dd;
-    const r = recipeOf(state, d);
+    const r = d === 'cookies' ? state.cookies : recipeOf(state, d);
     if (k === 'price') r.price = round2(Math.max(0.1, Math.min(20, r.price + dir * (r.price >= 5 ? 0.25 : 0.05))));
     else if (k === 'ice') r.ice = Math.max(0, Math.min(10, r.ice + dir));
     else if (k === 'sugar') r.sugar = Math.max(0, Math.min(12, r.sugar + dir));
@@ -348,6 +370,10 @@ function bindPanel(info) {
     const d = b.dataset.buydrink;
     if (buyDrink(state, d)) { sfx.achieve(); toast(`${DRINKS[d].icon} ${DRINKS[d].name} is on the menu! Buy its ingredients in Supplies.`, 3500); refresh(info); } else sfx.error();
   }));
+  p.querySelectorAll('[data-buycookies]').forEach((b) => (b.onclick = () => {
+    if (buyCookies(state)) { sfx.achieve(); toast('🍪 Cookies are on sale! Buy some in Supplies, or tap Stock up.', 3500); refresh(info); } else sfx.error();
+  }));
+  p.querySelectorAll('[data-cookieon]').forEach((b) => (b.onclick = () => { state.cookies.on = !state.cookies.on; sfx.click(); refresh(info); }));
   p.querySelectorAll('[data-menu]').forEach((b) => (b.onclick = () => {
     const d = b.dataset.menu, r = recipeOf(state, d);
     r.on = !(r.on !== false);
@@ -465,7 +491,7 @@ function startDay() {
   const cv = $('#cv');
   const sc = createScene(cv);
   let left = leftAtOpen;
-  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.prices[view], gameday: summary.gameday, event: summary.event, rival: summary.rival && summary.rival.key === view ? summary.rival : null, soldOut: left === 0, menu: summary.menu });
+  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.prices[view], gameday: summary.gameday, event: summary.event, rival: summary.rival && summary.rival.key === view ? summary.rival : null, soldOut: left === 0, menu: summary.menu, cookies: !!summary.cookies });
   setupScene();
   window.onresize = () => sc.resize();
 
@@ -492,7 +518,7 @@ function startDay() {
     const where = (stands.length > 1 ? LOCATIONS[ev.key].icon + ' ' : '') + (multiDrink && ev.paid ? DRINKS[ev.drink].icon + ' ' : '');
     const d = document.createElement('div');
     d.className = R.good ? 'good' : 'bad';
-    d.innerHTML = `${where}${R.emoji} ${R.text}${ev.paid ? ` <span style="color:var(--mint)">+${money(ev.price, true)}</span>` : ''}`;
+    d.innerHTML = `${where}${R.emoji} ${R.text}${ev.cookie ? ' 🍪' : ''}${ev.paid ? ` <span style="color:var(--mint)">+${money(ev.price + (ev.cookie ? summary.cookiePrices[ev.key] : 0), true)}</span>` : ''}`;
     feed.prepend(d);
     while (feed.children.length > 6) feed.lastChild.remove();
   };
@@ -513,7 +539,7 @@ function startDay() {
       while (idx < events.length && events[idx].t <= t) {
         const ev = events[idx++];
         if (ev.paid) {
-          cups++; cash += ev.price; perStand[ev.key]++; left = Math.max(0, left - 1);
+          cups++; cash += ev.price + (ev.cookie ? summary.cookiePrices[ev.key] : 0); perStand[ev.key]++; left = Math.max(0, left - 1);
           if (left === 0) sc.setSoldOut(true);
           if (ev.key === view) sfx.coin();
         } else if (ev.kind === 'no' && ev.key === view) sfx.sad();
@@ -558,7 +584,8 @@ function showResults(R) {
     <p class="sub">${W.icon} ${W.name}, ${R.temp}°F${fcChanged && !state.equip.radio ? ` (forecast said ${WEATHER[R.forecast.weather].name.toLowerCase()}, ${R.forecast.temp}°F)` : ''}${R.event ? ` · ${EVENTS[R.event].icon} ${EVENTS[R.event].name}` : ''}</p>
     <div class="big-profit ${R.profit >= 0 ? 'pos' : 'neg'}">${R.profit >= 0 ? '+' : ''}${money(R.profit, true)}</div>
     <div class="ledger">
-      <div class="stat-line"><span>${R.cups} cups sold${R.stands.length === 1 ? ` × ${money(R.prices[R.stands[0]], true)}` : ''}</span><b>${money(R.revenue, true)}</b></div>
+      <div class="stat-line"><span>${R.cups} cups sold${R.stands.length === 1 ? ` × ${money(R.prices[R.stands[0]], true)}` : ''}</span><b>${money(R.revenue - (R.cookies ? R.cookies.revenue : 0), true)}</b></div>
+      ${R.cookies ? `<div class="stat-line"><span>🍪 ${R.cookies.sold} cookies sold</span><b>${money(R.cookies.revenue, true)}</b></div>` : ''}
       <div class="stat-line"><span>Supplies bought this morning</span><b>-${money(R.supplies || 0, true)}</b></div>
       ${R.repaid ? `<div class="stat-line"><span>Paid back to family (still owe ${money(R.debt, true)})</span><b>-${money(R.repaid, true)}</b></div>` : ''}
       ${R.rent ? `<div class="stat-line"><span>Rent</span><b>-${money(R.rent)}</b></div>` : ''}
@@ -573,7 +600,7 @@ function showResults(R) {
     ${R.rival ? `<p class="sub">⚔️ ${esc(R.rival.name)} took ${R.rivalCups} customers at your ${LOCATIONS[R.rival.key].name}.</p>` : ''}
     ${R.rivalNews ? `<p class="sub" style="color:${R.rivalNews.kind === 'beaten' ? 'var(--mint)' : 'var(--lemon)'}">${rivalNewsText(R.rivalNews)}</p>` : ''}
     <p class="sub">📦 Left for tomorrow: ${SUPPLY_KEYS.filter((k) => state.inv[k] > 0 || ['lemons', 'sugar', 'ice', 'cups'].includes(k)).map((k) => `${SUPPLIES[k].icon} ${num(state.inv[k])}`).join(' · ')} (enough for about ${makeable()} cups)</p>
-    <p class="sub">${R.spoiled ? `🍋 ${R.spoiled} lemons spoiled overnight. ` : ''}${R.berriesSpoiled ? `🍓 ${R.berriesSpoiled} strawberries went bad. ` : ''}${R.melted ? `🧊 ${R.melted} ice cubes melted.` : ''}</p>
+    <p class="sub">${R.spoiled ? `🍋 ${R.spoiled} lemons spoiled overnight. ` : ''}${R.berriesSpoiled ? `🍓 ${R.berriesSpoiled} strawberries went bad. ` : ''}${R.cookies && R.cookies.stale ? `🍪 ${R.cookies.stale} cookies went stale. ` : ''}${R.cookies && R.cookies.missed >= 3 ? `🍪 Out of cookies: ${R.cookies.missed} more wanted one. ` : ''}${R.melted ? `🧊 ${R.melted} ice cubes melted.` : ''}</p>
     ${historyChart()}
     <div class="btns"><button class="btn primary" id="btnNext">${state.over ? 'See season results ▶' : 'Next morning ▶'}</button></div>
   </div>`;
@@ -683,6 +710,7 @@ function openHelp(fromMenu) {
   modal.innerHTML = `<div class="sheet help"><h2>How to play</h2>
     <p><b>Each morning</b> read the forecast, buy supplies, set your recipe and price, then open the stand.</p>
     <p><b>Recipe.</b> Lemons and sugar go in each pitcher (10 cups). Most people like about 5 lemons to 4 sugar. Hotter days want more ice per cup.</p>
+    <p><b>Cookies.</b> Start selling cookies in the Recipe tab. Drink buyers often add one, most at lunchtime and on cool days. A third of leftovers go stale overnight.</p>
     <p><b>Menu.</b> Add Pink Lemonade (strawberries) and Iced Tea (tea bags) in the Recipe tab. Every passerby has a favorite drink; families love pink lemonade, shoppers, travelers and fans like iced tea, especially on cool days. People who find their favorite stop more and pay more.</p>
     <p><b>Price.</b> Hot days, rich crowds and a good reputation let you charge more. Watch for "Too pricey".</p>
     <p><b>Customers tell you why.</b> "Too sour", "Watery", "It's warm!", "Sold out", "Line's too long". The morning tip reads yesterday's complaints for you.</p>

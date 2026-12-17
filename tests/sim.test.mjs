@@ -103,7 +103,7 @@ test('sold-out time is recorded', () => {
 
 test('the drink menu pays and every drink sells', () => {
   const med = (opts) => { const c = []; for (let i = 1; i <= 60; i++) { const s = newGame('season', i * 7331); for (let d = 0; d < 30; d++) { smartTurn(s, opts); runDay(s); } c.push(s.cash); } c.sort((a, b) => a - b); return c[30]; };
-  const plain = med({ drinks: false }), full = med({});
+  const plain = med({ drinks: false, cookies: false }), full = med({ cookies: false });
   assert.ok(full > plain * 1.05, `full menu ${full} vs lemonade only ${plain}`);
   const s = newGame('endless', 3); s.cash = 2000;
   for (let d = 0; d < 20; d++) { smartTurn(s); runDay(s); }
@@ -130,4 +130,19 @@ test('cups ready counts shared lemons once', async () => {
   assert.equal(m.short, 'lemons');
   s.inv.cups = 7;
   assert.deepEqual(makeableInfo(s), { cups: 7, short: 'cups' });
+});
+
+test('cookies sell beside drinks, go stale, and old saves start without them', async () => {
+  const sim = await import('../src/sim.js');
+  const old = sim.migrate({ mode: 'season', seed: 4, day: 6, cash: 300, inv: { lemons: 10 } });
+  assert.equal(old.cookies.owned, false); assert.equal(old.inv.cookies, 0);
+  assert.ok(sim.buyCookies(old)); assert.equal(old.cash, 180);
+  const s = sim.newGame('season', 11); s.day = 8; s.cash = 500; sim.buyCookies(s);
+  sim.stockFor(s, 120); s.inv.cookies = 200;
+  const { summary, events } = sim.runDay(s);
+  assert.ok(summary.cookies.sold > 0, 'some cookies sold');
+  assert.equal(events.filter((e) => e.cookie).length, summary.cookies.sold);
+  assert.equal(s.inv.cookies, 200 - summary.cookies.sold - summary.cookies.stale);
+  assert.ok(summary.cookies.stale > 0);
+  assert.ok(sim.expectedCookies(s, 100) > 5);
 });

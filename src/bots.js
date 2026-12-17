@@ -1,6 +1,6 @@
 // Simulated players used by tools/balance.mjs and the tests.
 import {
-  buyDrink, estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
+  buyDrink, buyCookies, estimateStand, buyUpgrade, takeLoan, starterCost, upgradeCost, MAX_LEVEL, newGame, runDay, today, shownForecast, estimateCups, stockFor, buyLocation, buyEquip,
   LOCATIONS, LOCATION_KEYS, EQUIPMENT, costPerCup, heatOf, SEASON_DAYS, expectedTraffic, WEATHER, dailyCosts, HELPER_WAGE,
 } from './sim.js';
 
@@ -46,6 +46,7 @@ export function smartTurn(s, opts = {}) {
       if (s.day >= 4 && s.cash - 150 > buffer) buyDrink(s, 'pink');
       if (s.owned.park && s.cash - 300 > buffer) buyDrink(s, 'tea');
     }
+    if (opts.cookies !== false && s.day >= 5 && s.cash - 120 > buffer) buyCookies(s);
     for (const [kind, key] of plan) {
       const owned = kind === 'loc' ? s.owned[key] : s.equip[key];
       if (owned) continue;
@@ -83,6 +84,7 @@ export function smartTurn(s, opts = {}) {
   s.drinks.pink.ice = s.drinks.tea.ice = s.recipe.ice;
   s.drinks.pink.price = Math.round(s.recipe.price * 1.25 * 20) / 20;
   s.drinks.tea.price = Math.round(s.recipe.price * 0.95 * 20) / 20;
+  s.cookies.price = Math.round(s.recipe.price * (opts.cookieMult || 0.7) * 20) / 20;
   // stay solvent: close the weakest extra stands until supplies, rent and wages fit in the cash we have
   const cpc = costPerCup(s, info.prices);
   for (let guard = 0; guard < 6; guard++) {

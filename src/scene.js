@@ -8,7 +8,7 @@ const HAIR = ['#2a1a10', '#5a3a1a', '#d9a441', '#1a1a1a', '#a33', '#888'];
 export function createScene(canvas) {
   const g = canvas.getContext('2d');
   let W = 300, H = 200, dpr = 1, k = 1;
-  let loc = 'corner', weather = 'sunny', temp = 80, price = 1, gameday = false, event = null, clock = 0, rival = null, soldOut = false, menuList = ['classic'];
+  let loc = 'corner', weather = 'sunny', temp = 80, price = 1, gameday = false, event = null, clock = 0, rival = null, soldOut = false, menuList = ['classic'], cookieJar = false;
   let walkers = [], drops = [], flash = 0, coins = [];
   let seedN = 1;
   const rnd = () => { seedN = (seedN * 16807) % 2147483647; return seedN / 2147483647; };
@@ -22,7 +22,7 @@ export function createScene(canvas) {
   }
 
   function setup(o) {
-    loc = o.loc; weather = o.weather; temp = o.temp; price = o.price; gameday = o.gameday; event = o.event; rival = o.rival || null; soldOut = !!o.soldOut; menuList = o.menu || ['classic'];
+    loc = o.loc; weather = o.weather; temp = o.temp; price = o.price; gameday = o.gameday; event = o.event; rival = o.rival || null; soldOut = !!o.soldOut; menuList = o.menu || ['classic']; cookieJar = !!o.cookies;
     walkers = []; coins = [];
     drops = [];
     const n = weather === 'storm' ? 140 : weather === 'rain' ? 80 : 0;
@@ -197,6 +197,14 @@ export function createScene(canvas) {
     // pitcher
     g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(cx + w / 2 - 34, gy - h - 26, 18, 20);
     if (!soldOut) { g.fillStyle = '#ffe14d'; g.fillRect(cx + w / 2 - 32, gy - h - 18, 14, 11); }
+    if (cookieJar) {
+      // glass cookie jar at the left end of the counter
+      const jx = cx - w / 2 + 6 + (menuList.length > 1 ? menuList.length * 17 : 0), jy = gy - h - 6;
+      g.fillStyle = 'rgba(220,240,255,.55)'; roundRect(jx, jy - 20, 18, 20, 4); g.fill();
+      g.fillStyle = '#b97a3c'; for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(jx + 5 + (i % 2) * 8, jy - 5 - i * 5, 4, 0, 7); g.fill(); }
+      g.fillStyle = '#5a3a1a'; g.fillRect(jx + 4, jy - 9, 1.5, 1.5); g.fillRect(jx + 12, jy - 14, 1.5, 1.5);
+      g.fillStyle = '#9ad0ff'; g.fillRect(jx + 2, jy - 23, 14, 4);
+    }
     if (menuList.length > 1) {
       g.font = '13px sans-serif'; g.textAlign = 'left';
       menuList.forEach((d, i) => g.fillText(DRINKS[d].icon, cx - w / 2 + 4 + i * 17, gy - h - 9));

@@ -36,8 +36,37 @@ export const SUPPLIES = {
   cups:   { name: 'Cups',   unit: 'cup',   icon: '🥤', base: 0.045, packs: [25, 75, 200], disc: [1, 0.93, 0.85] },
   berries: { name: 'Strawberries', unit: 'berry', icon: '🍓', base: 0.2, packs: [12, 36, 90], disc: [1, 0.93, 0.85], drink: 'pink' },
   tea:    { name: 'Tea bags', unit: 'bag',   icon: '🍵', base: 0.09, packs: [20, 60, 150], disc: [1, 0.93, 0.85], drink: 'tea' },
+  cookies: { name: 'Cookies', unit: 'cookie', icon: '🍪', base: 0.24, packs: [12, 36, 96], disc: [1, 0.93, 0.85], snack: true },
 };
-export const SUPPLY_KEYS = ['lemons', 'sugar', 'ice', 'cups', 'berries', 'tea'];
+export const SUPPLY_KEYS = ['lemons', 'sugar', 'ice', 'cups', 'berries', 'tea', 'cookies'];
+
+// ---------- cookies: a snack on the side ----------
+// Bought ready-baked by the dozen. A customer who buys a drink may add a cookie: more at lunchtime,
+// on cool days and on busy event days. On cool days a full cookie jar also makes a few more people stop.
+// A third of leftover cookies go stale overnight.
+export const COOKIE = { cost: 120, price: 0.75, stale: 0.3 };
+export const COOKIE_DEFAULTS = { owned: false, on: false, price: 0.75 };
+export const cookiesOn = (state) => !!(state.cookies && state.cookies.owned && state.cookies.on);
+export function buyCookies(state) {
+  if (state.cookies.owned || state.cash < COOKIE.cost) return false;
+  state.cash = round2(state.cash - COOKIE.cost);
+  state.cookies.owned = true; state.cookies.on = true; state.spent.invest += COOKIE.cost;
+  return true;
+}
+// chance that a drink buyer at time t (0..1 of the day) wants a cookie, before price
+export function cookieAppetite(t, heat, info, key) {
+  const lunch = t >= 0.2 && t < 0.55 ? 1.35 : t >= 0.7 ? 1.1 : 0.9;
+  const cool = 1.2 - 0.35 * Math.min(1, heat);
+  const ev = (info.event === 'marathon' && key === 'park') || (info.event === 'festival' && key === 'beach') || (info.event === 'parade' && key === 'corner') ? 1.3
+    : info.gameday && key === 'stadium' ? 1.2 : 1;
+  return 0.2 * lunch * cool * ev;
+}
+const cookieWtpMed = (wealth, rep) => wealth * 0.9 * (0.85 + rep / 330);
+// cookie price at a stand moves with that stand's own price, like the other drinks
+export function cookiePriceAt(state, key) {
+  const ratio = priceAt(state, key) / Math.max(0.05, state.recipe.price);
+  return round2(state.cookies.price * ratio);
+}
 
 // ---------- the menu ----------
 // Each drink has pitcher ingredients (per pitcher), ice per cup and a price. Customers each have a favorite.
@@ -216,14 +245,15 @@ export function packPrice(prices, key, i) {
 export function newGame(mode = 'season', seed = (Math.random() * 2 ** 31) | 0) {
   return {
     v: SAVE_VERSION, mode, seed, day: 1, cash: START_CASH, rep: 40,
-    inv: { lemons: 0, sugar: 0, ice: 0, cups: 0, berries: 0, tea: 0 },
+    inv: { lemons: 0, sugar: 0, ice: 0, cups: 0, berries: 0, tea: 0, cookies: 0 },
     recipe: { lemons: 5, sugar: 4, ice: 4, price: 1.0, on: true },
     drinks: { pink: { ...DRINK_DEFAULTS.pink }, tea: { ...DRINK_DEFAULTS.tea } },
+    cookies: { ...COOKIE_DEFAULTS },
     owned: { corner: true },
     stands: { corner: { open: true, helpers: 0, level: 0, price: null } },
     here: 'corner',
     equip: {},
-    stats: { cups: 0, revenue: 0, bestDay: 0, bestCups: 0, soldoutStreak: 0, noSoldoutDays: 0, lemonsBought: 0, peakCash: START_CASH, heatwaveBest: 0, stormProfit: false, rivalsBeaten: 0 },
+    stats: { cups: 0, revenue: 0, bestDay: 0, bestCups: 0, soldoutStreak: 0, noSoldoutDays: 0, lemonsBought: 0, peakCash: START_CASH, heatwaveBest: 0, stormProfit: false, rivalsBeaten: 0, cookies: 0 },
     rival: null,
     history: [],
     spent: { supplies: 0, invest: 0 },
@@ -240,6 +270,7 @@ export function migrate(s) {
   out.inv = { ...base.inv, ...(s.inv || {}) };
   out.recipe = { ...base.recipe, ...(s.recipe || {}) };
   out.drinks = { pink: { ...DRINK_DEFAULTS.pink, ...((s.drinks && s.drinks.pink) || {}) }, tea: { ...DRINK_DEFAULTS.tea, ...((s.drinks && s.drinks.tea) || {}) } };
+  out.cookies = { ...COOKIE_DEFAULTS, ...(s.cookies || {}) };
   out.owned = { ...base.owned, ...(s.owned || {}) };
   out.stands = { ...base.stands, ...(s.stands || {}) };
   out.equip = { ...(s.equip || {}) };
@@ -444,6 +475,9 @@ export function runDay(state) {
   const prices = {}; stands.forEach((k) => (prices[k] = priceAt(state, k)));
   const dPrices = {}; stands.forEach((k) => { dPrices[k] = {}; menuList.forEach((d) => (dPrices[k][d] = drinkPriceAt(state, k, d))); });
   const pitchers = {}; menuList.forEach((d) => (pitchers[d] = 0));
+  const snacks = cookiesOn(state);
+  const cPrices = {}; if (snacks) stands.forEach((k) => (cPrices[k] = cookiePriceAt(state, k)));
+  const cookies = { sold: 0, revenue: 0, missed: 0, stale: 0 };
   const perDrink = {}; menuList.forEach((d) => (perDrink[d] = { cups: 0, revenue: 0 }));
   const cpp = cupsPerPitcher(state);
   const costs = dailyCosts(state);
@@ -483,12 +517,13 @@ export function runDay(state) {
     const fit = drinkFit(fav, drink);
     const thirst = r();
     const h = heatAt(p.key, heat);
-    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade) * fit.stop, 0.04, 0.95);
+    const jar = snacks && inv.cookies > 0 ? 1 + 0.15 * (1 - Math.min(1, h)) : 1;
+    const stopP = clamp((0.18 + 0.55 * thirst * (0.4 + h) + state.rep / 500) * wx(p.key, weather).stop * (LOCATIONS[p.key].indoor ? 1 : shade) * fit.stop * jar, 0.04, 0.95);
     if (r() > stopP) { events.push({ t: p.t, key: p.key, kind: 'pass' }); continue; }
     stoppers++;
     const price = dPrices[p.key][drink];
     const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * fit.wtp * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
-    let reason;
+    let reason, cookie = false;
     const rv = state.rival && state.rival.key === p.key ? state.rival : null;
     if (rv && r() < rivalPull(state, price)) { reason = 'rival'; rivalCups++; }
     else if (price > wtp) reason = 'pricey';
@@ -512,13 +547,22 @@ export function runDay(state) {
           const sat = clamp(taste * 0.85 + fair * 0.3, 0, 1);
           satSum += sat; buyers++;
           reason = sat >= 0.8 ? 'yum' : sat >= 0.62 ? 'good' : taste >= 0.6 ? 'ok' : flaw;
+          // a cookie on the side?
+          if (snacks && r() < cookieAppetite(p.t, h, info, p.key)) {
+            const cp = cPrices[p.key];
+            if (cp <= cookieWtpMed(p.wealth, state.rep) * Math.exp(gauss(r) * 0.25)) {
+              if (inv.cookies > 0) {
+                inv.cookies--; cookies.sold++; cookies.revenue += cp; revenue += cp; perStand[p.key].revenue += cp; cookie = true;
+              } else cookies.missed++;
+            }
+          }
         }
       }
     }
     tally[reason]++;
     if (reason === 'soldout' && soldOutAt == null) soldOutAt = p.t;
     const paid = !['pricey', 'line', 'soldout', 'rival'].includes(reason);
-    events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid, price, drink });
+    events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid, price, drink, cookie });
   }
 
   // reputation carries over
@@ -544,6 +588,9 @@ export function runDay(state) {
   const berriesSpoiled = Math.floor(inv.berries * (state.equip.fridge ? 0.1 : 0.25));
   inv.berries -= berriesSpoiled;
   if (state.equip.icemaker) inv.ice += 400;
+  cookies.stale = Math.floor(inv.cookies * COOKIE.stale);
+  inv.cookies -= cookies.stale;
+  cookies.revenue = round2(cookies.revenue);
 
   const supplies = round2(state.spent.supplies);
   const profit = round2(revenue - costs.total - supplies);
@@ -560,13 +607,13 @@ export function runDay(state) {
     day: state.day, weather, temp, forecast: info.forecast, event: info.event, gameday: info.gameday,
     stands, perStand, cups: cupsSold, revenue, supplies, repaid, debt: state.debt, rent: costs.rent, wages: costs.wages, profit,
     people: people.length, stoppers, tally, rep: state.rep, repDelta: Math.round((state.rep - prevRep) * 10) / 10,
-    melted, spoiled, berriesSpoiled, menu: menuList, perDrink, avgSat: Math.round(avgSat * 100), price: recipe.price, prices, recipe,
+    melted, spoiled, berriesSpoiled, cookies: snacks ? cookies : null, cookiePrices: cPrices, menu: menuList, perDrink, avgSat: Math.round(avgSat * 100), price: recipe.price, prices, recipe,
     used: { lemons: startInv.lemons - inv.lemons - spoiled, sugar: startInv.sugar - inv.sugar },
   };
 
   // stats
   const st = state.stats;
-  st.cups += cupsSold; st.revenue = round2(st.revenue + revenue);
+  st.cups += cupsSold; st.cookies = (st.cookies || 0) + cookies.sold; st.revenue = round2(st.revenue + revenue);
   st.bestDay = Math.max(st.bestDay, profit); st.bestCups = Math.max(st.bestCups, cupsSold);
   if (tally.soldout > 0) st.noSoldoutDays = 0; else if (cupsSold > 0) st.noSoldoutDays++;
   st.peakCash = Math.max(st.peakCash, state.cash);
@@ -673,6 +720,22 @@ export function estimateCups(state, info = today(state)) {
 }
 function normCdf(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)); const d = 0.3989423 * Math.exp(-z * z / 2); const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
 
+// cookies you'd expect to sell alongside N cups (averaged over today's open stands)
+export function expectedCookies(state, cups, info = today(state)) {
+  if (!cookiesOn(state) || cups <= 0) return 0;
+  const f = shownForecast(state, info);
+  const ks = openStands(state);
+  if (!ks.length) return 0;
+  let w = 0, rate = 0;
+  for (const key of ks) {
+    const e = estimateStand(state, key, info) + 1e-6;
+    const h = heatAt(key, heatOf(f.temp));
+    const accept = 1 - normCdf(Math.log(cookiePriceAt(state, key) / cookieWtpMed(LOCATIONS[key].wealth, state.rep)) / 0.25);
+    rate += e * cookieAppetite(0.5, h, info, key) * 0.85 * accept; w += e;
+  }
+  return Math.ceil(cups * rate / w);
+}
+
 // Buy enough for N cups with the cheapest pack mix (greedy: big packs first while they fit, else smallest).
 export function stockFor(state, cups, info = today(state)) {
   const cpp = cupsPerPitcher(state);
@@ -689,6 +752,7 @@ export function stockFor(state, cups, info = today(state)) {
     for (const k of DRINKS[d].ings) need[k] = (need[k] || 0) + Math.ceil(dc / cpp) * rc[k];
     need.ice += dc * rc.ice;
   }
+  if (cookiesOn(state)) need.cookies = expectedCookies(state, cups, info);
   const bought = [];
   for (const k of SUPPLY_KEYS) {
     if (!need[k]) continue;
