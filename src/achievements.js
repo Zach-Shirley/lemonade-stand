@@ -23,6 +23,8 @@ export const ACHIEVEMENTS = [
   { id: 'upgrade', icon: '🏗️', name: 'Moving Up', desc: 'Upgrade any stand.', test: (s) => Object.values(s.stands).some((st) => st.level >= 1) },
   { id: 'cafe', icon: '☕', name: 'Lemonade Café', desc: 'Upgrade a stand all the way to a café.', test: (s) => Object.values(s.stands).some((st) => st.level >= MAX_LEVEL) },
   { id: 'empire', icon: '🗺️', name: 'Lemon Empire', desc: 'Run all six stands on the same day.', test: (s, R) => sum(R).stands && R.stands.length >= 6 },
+  { id: 'rival1', icon: '⚔️', name: 'Turf War', desc: 'Drive a rival stand away.', test: (s) => s.stats.rivalsBeaten >= 1 },
+  { id: 'rival5', icon: '👊', name: 'Undisputed', desc: 'Drive away 5 rival stands.', test: (s) => s.stats.rivalsBeaten >= 5 },
   { id: 'chain', icon: '🔗', name: 'Lemon Chain', desc: 'Run four stands on the same day.', test: (s, R) => sum(R).stands && R.stands.length >= 4 },
   { id: 'loaded', icon: '🧰', name: 'Fully Loaded', desc: 'Own every piece of equipment.', test: (s) => EQUIP_KEYS.every((k) => s.equip[k]) },
   { id: 'storm', icon: '⛈️', name: 'Weathered', desc: 'Make a profit on a thunderstorm day.', test: (s) => s.stats.stormProfit },

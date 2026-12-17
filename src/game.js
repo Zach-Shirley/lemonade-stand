@@ -162,6 +162,7 @@ function renderMorning() {
         </div>
         <div class="fc-expect">Expect<b>~${est}</b>cups</div>
       </div>
+      ${state.rival ? `<div class="tip rival">⚔️ <b>${esc(state.rival.name)}</b> is selling at your ${LOCATIONS[state.rival.key].name} for ${money(state.rival.price, true)} (reputation ${state.rival.rep}). Outsell them ${state.rival.hp} more day${state.rival.hp === 1 ? '' : 's'} to drive them off and win loyal customers there. Their lease runs ${state.rival.days} more day${state.rival.days === 1 ? '' : 's'}.</div>` : ''}
       <div class="tip">💡 ${esc(tipFor(state))}</div>
       <div class="tabs">
         ${tabBtn('supplies', '🛒', 'Supplies')}${tabBtn('recipe', '🍋', 'Recipe')}${tabBtn('stands', '📍', 'Stands')}${tabBtn('shop', '🔧', 'Shop')}
@@ -274,7 +275,7 @@ function standsHtml(info) {
     const hot = (info.event === 'marathon' && k === 'park') || (info.event === 'festival' && k === 'beach') || (info.event === 'parade' && k === 'corner') || (k === 'stadium' && info.gameday) || (L.indoor && (f.weather === 'rain' || f.weather === 'storm'));
     h += `<div class="row-card loc ${owned ? '' : 'locked'}"><div class="loc-icon">${L.icon}</div><div class="loc-main">
       <b>${L.name}</b><p>${L.desc}</p>
-      <div class="loc-tags"><span class="tagp">👥 ~${traffic} today</span><span class="tagp">Rent ${money(L.rent)}/day open</span>${L.wealth > 1 ? `<span class="tagp">💰 pays ${Math.round((L.wealth - 1) * 100)}% more</span>` : ''}${hot ? '<span class="tagp hot">🔥 Busy today</span>' : ''}</div>`;
+      <div class="loc-tags"><span class="tagp">👥 ~${traffic} today</span><span class="tagp">Rent ${money(L.rent)}/day open</span>${L.wealth > 1 ? `<span class="tagp">💰 pays ${Math.round((L.wealth - 1) * 100)}% more</span>` : ''}${hot ? '<span class="tagp hot">🔥 Busy today</span>' : ''}${state.rival && state.rival.key === k ? `<span class="tagp hot">⚔️ Rival at ${money(state.rival.price, true)}</span>` : ''}${owned && st.loyal ? `<span class="tagp">💛 Loyal +${st.loyal * 10}%</span>` : ''}</div>`;
     if (!owned) {
       h += `<div class="loc-ctrl"><button class="btn sm primary" data-loc="${k}" ${state.cash < L.cost ? 'disabled' : ''}>Buy spot ${money(L.cost)}</button></div>`;
     } else {
@@ -439,14 +440,14 @@ function startDay() {
     </div>`;
   const cv = $('#cv');
   const sc = createScene(cv);
-  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.prices[view], gameday: summary.gameday, event: summary.event });
+  let left = leftAtOpen;
+  const setupScene = () => sc.setup({ loc: view, weather: summary.weather, temp: summary.temp, price: summary.prices[view], gameday: summary.gameday, event: summary.event, rival: summary.rival && summary.rival.key === view ? summary.rival : null, soldOut: left === 0 });
   setupScene();
   window.onresize = () => sc.resize();
 
   const DURATION = 32; // seconds at 1x
   let t = 0, idx = 0, cups = 0, cash = 0;
   const perStand = {}; stands.forEach((k) => (perStand[k] = 0));
-  let left = leftAtOpen;
   let speed = meta.speed || 1;
   playing = { paused: false };
   const markSpeed = () => screen.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', +b.dataset.speed === speed));
@@ -488,15 +489,14 @@ function startDay() {
         const ev = events[idx++];
         if (ev.paid) {
           cups++; cash += ev.price; perStand[ev.key]++; left = Math.max(0, left - 1);
+          if (left === 0) sc.setSoldOut(true);
           if (ev.key === view) sfx.coin();
         } else if (ev.kind === 'no' && ev.key === view) sfx.sad();
         if (ev.key === view) sc.spawn(ev);
         if (ev.kind !== 'pass' && (ev.key === view || Math.random() < 0.3)) addFeed(ev);
       }
       sc.update(dt * speed);
-      const hour = OPEN_HOUR + Math.min(1, t) * HOURS;
-      const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60 / 15) * 15;
-      $('#clock').textContent = `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`;
+      $('#clock').textContent = clockText(t);
       $('#hudCash').textContent = money(startCash + cash, true);
       $('#dsCups').textContent = cups; $('#dsCash').textContent = money(cash, true); $('#dsLeft').textContent = left;
       stands.forEach((k) => { const e = screen.querySelector(`[data-sc="${k}"]`); if (e) e.textContent = perStand[k]; });
@@ -520,7 +520,7 @@ function showResults(R) {
   if (!R.prices) { R.prices = {}; R.stands.forEach((k) => (R.prices[k] = R.price)); } // results saved by v1
   updateHud();
   const t = R.tally;
-  const order = ['yum', 'good', 'ok', 'sour', 'sweet', 'watery', 'strong', 'warm', 'icy', 'pricey', 'soldout', 'line'];
+  const order = ['yum', 'good', 'ok', 'sour', 'sweet', 'watery', 'strong', 'warm', 'icy', 'pricey', 'rival', 'soldout', 'line'];
   const maxT = Math.max(1, ...order.map((k) => t[k] || 0));
   const bars = order.filter((k) => t[k] > 0).map((k) => {
     const Rr = REASONS[k];
@@ -543,6 +543,9 @@ function showResults(R) {
     </div>
     <p class="sub" style="margin:8px 0 0">${R.people} people walked by, ${R.stoppers} stopped. What they said:</p>
     <div class="bars">${bars || '<i style="color:var(--dim)">Nobody stopped.</i>'}</div>
+    ${R.soldOutAt != null ? `<p class="sub" style="color:var(--orange)">🚫 Sold out at ${clockText(R.soldOutAt)}. ${R.tally.soldout} people left empty-handed.</p>` : ''}
+    ${R.rival ? `<p class="sub">⚔️ ${esc(R.rival.name)} took ${R.rivalCups} customers at your ${LOCATIONS[R.rival.key].name}.</p>` : ''}
+    ${R.rivalNews ? `<p class="sub" style="color:${R.rivalNews.kind === 'beaten' ? 'var(--mint)' : 'var(--lemon)'}">${rivalNewsText(R.rivalNews)}</p>` : ''}
     <p class="sub">${R.spoiled ? `🍋 ${R.spoiled} lemons spoiled overnight. ` : ''}${R.melted ? `🧊 ${R.melted} ice cubes melted.` : ''}</p>
     ${historyChart()}
     <div class="btns"><button class="btn primary" id="btnNext">${state.over ? 'See season results ▶' : 'Next morning ▶'}</button></div>
@@ -554,6 +557,18 @@ function showResults(R) {
     recordEndless();
     renderMorning();
   };
+}
+
+function clockText(t) {
+  const hour = OPEN_HOUR + Math.min(1, t) * HOURS;
+  const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60 / 15) * 15;
+  return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'PM' : 'AM'}`;
+}
+function rivalNewsText(n) {
+  const where = LOCATIONS[n.key].name;
+  if (n.kind === 'beaten') return `🏆 ${n.name} gave up and left your ${where}! Their customers are yours now (+10% people there for good, +4 reputation).`;
+  if (n.kind === 'left') return `👋 ${n.name}'s lease at your ${where} ran out and they left.`;
+  return `⚔️ A rival, ${n.name}, is setting up at your ${where} tomorrow.`;
 }
 
 function historyChart() {

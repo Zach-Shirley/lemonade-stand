@@ -80,3 +80,23 @@ test('the smart bot never goes broke in endless (10 seeds, 120 days)', () => {
     assert.ok(s.cash > 0 && s.rep > 50, `seed ${seed}: cash ${s.cash} rep ${s.rep}`);
   }
 });
+
+test('rivals arrive, steal customers, and can be driven off', () => {
+  let seen = 0, beaten = 0, stolen = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const s = newGame('endless', seed * 37);
+    for (let d = 0; d < 80; d++) { smartTurn(s); const { summary } = runDay(s); stolen += summary.rivalCups; }
+    seen += s.stats.rivalsSeen || 0; beaten += s.stats.rivalsBeaten;
+  }
+  assert.ok(seen >= 10, `rivals seen ${seen}`);
+  assert.ok(stolen > 0);
+  assert.ok(beaten / seen > 0.6, `smart play beats most rivals (${beaten}/${seen})`);
+});
+
+test('sold-out time is recorded', () => {
+  const s = newGame('season', 11);
+  s.inv = { lemons: 5, sugar: 4, ice: 40, cups: 10 }; // one pitcher
+  const { summary } = runDay(s);
+  assert.equal(summary.cups, 10);
+  assert.ok(summary.soldOutAt > 0 && summary.soldOutAt < 1);
+});

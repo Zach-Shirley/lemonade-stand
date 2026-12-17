@@ -8,7 +8,7 @@ const HAIR = ['#2a1a10', '#5a3a1a', '#d9a441', '#1a1a1a', '#a33', '#888'];
 export function createScene(canvas) {
   const g = canvas.getContext('2d');
   let W = 300, H = 200, dpr = 1, k = 1;
-  let loc = 'corner', weather = 'sunny', temp = 80, price = 1, gameday = false, event = null, clock = 0;
+  let loc = 'corner', weather = 'sunny', temp = 80, price = 1, gameday = false, event = null, clock = 0, rival = null, soldOut = false;
   let walkers = [], drops = [], flash = 0, coins = [];
   let seedN = 1;
   const rnd = () => { seedN = (seedN * 16807) % 2147483647; return seedN / 2147483647; };
@@ -22,7 +22,7 @@ export function createScene(canvas) {
   }
 
   function setup(o) {
-    loc = o.loc; weather = o.weather; temp = o.temp; price = o.price; gameday = o.gameday; event = o.event;
+    loc = o.loc; weather = o.weather; temp = o.temp; price = o.price; gameday = o.gameday; event = o.event; rival = o.rival || null; soldOut = !!o.soldOut;
     walkers = []; coins = [];
     drops = [];
     const n = weather === 'storm' ? 140 : weather === 'rain' ? 80 : 0;
@@ -43,6 +43,7 @@ export function createScene(canvas) {
       ev, stopper, state: 'walk', timer: 0, bubble: 0,
       targetX: W / 2 + ((fromLeft ? -34 : 34) + (rnd() - 0.5) * 14) * k,
     });
+    if (ev.reason === 'rival') { const w = walkers[walkers.length - 1]; w.targetX = W - 46 * k + (rnd() - 0.5) * 30 * k; w.y = H * 0.74 - (2 + rnd() * 4) * k; w.size *= 0.9; }
     if (walkers.length > 160) walkers.splice(0, walkers.length - 160);
   }
 
@@ -195,14 +196,32 @@ export function createScene(canvas) {
     g.fillStyle = '#e0a868'; g.fillRect(cx - w / 2 - 4, gy - h - 6, w + 8, 7);
     // pitcher
     g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(cx + w / 2 - 34, gy - h - 26, 18, 20);
-    g.fillStyle = '#ffe14d'; g.fillRect(cx + w / 2 - 32, gy - h - 18, 14, 11);
+    if (!soldOut) { g.fillStyle = '#ffe14d'; g.fillRect(cx + w / 2 - 32, gy - h - 18, 14, 11); }
     // sign
     g.fillStyle = '#fff8e6'; roundRect(cx - 44, gy - h + 8, 88, 28, 6); g.fill();
     g.fillStyle = '#3a2600'; g.font = 'bold 11px sans-serif'; g.textAlign = 'center';
     g.fillText('LEMONADE', cx, gy - h + 20);
     g.fillStyle = '#c0392b'; g.font = 'bold 12px sans-serif'; g.fillText('$' + price.toFixed(2), cx, gy - h + 33);
+    if (soldOut) {
+      g.save(); g.translate(cx, gy - h + 21); g.rotate(-0.12);
+      g.fillStyle = '#d62f2f'; roundRect(-50, -11, 100, 22, 5); g.fill();
+      g.fillStyle = '#fff'; g.font = 'bold 13px sans-serif'; g.fillText('SOLD OUT', 0, 5);
+      g.restore();
+    }
     g.textAlign = 'left';
     g.restore();
+  }
+
+  function rivalStand() {
+    if (!rival) return;
+    g.save(); g.translate(W - 46 * k, H * 0.74); g.scale(k * 0.75, k * 0.75);
+    g.fillStyle = '#555'; g.fillRect(-36, -86, 4, 40); g.fillRect(32, -86, 4, 40);
+    for (let i = 0; i < 5; i++) { g.fillStyle = i % 2 ? '#e8f4ff' : '#3a7bd5'; g.fillRect(-42 + i * 17, -96, 17, 14); }
+    g.fillStyle = '#6b7c93'; g.fillRect(-40, -46, 80, 46);
+    g.fillStyle = '#fff'; roundRect(-36, -40, 72, 28, 5); g.fill();
+    g.fillStyle = '#1d3d6b'; g.font = 'bold 9px sans-serif'; g.textAlign = 'center';
+    g.fillText(rival.name.toUpperCase().slice(0, 14), 0, -29); g.fillStyle = '#c0392b'; g.font = 'bold 11px sans-serif'; g.fillText('$' + rival.price.toFixed(2), 0, -16);
+    g.textAlign = 'left'; g.restore();
   }
 
   function roundRect(x, y, w, h, r) {
@@ -246,6 +265,7 @@ export function createScene(canvas) {
     const sorted = walkers.slice().sort((a, b) => a.y - b.y);
     const behind = sorted.filter((w) => w.y < H * 0.74 + 4 * k), front = sorted.filter((w) => w.y >= H * 0.74 + 4 * k);
     behind.forEach(person);
+    rivalStand();
     stand();
     front.forEach(person);
     for (const c of coins) { g.globalAlpha = Math.min(1, c.t * 2); g.fillStyle = '#5fd068'; g.font = 'bold 14px sans-serif'; g.fillText('+$', c.x - 8, c.y); g.globalAlpha = 1; }
@@ -259,7 +279,7 @@ export function createScene(canvas) {
   }
 
   resize();
-  return { resize, setup, spawn, update, draw, get walkers() { return walkers.length; } };
+  return { resize, setup, spawn, update, draw, setSoldOut(v) { soldOut = v; }, get walkers() { return walkers.length; } };
 }
 
 // Small idle stand for the title screen

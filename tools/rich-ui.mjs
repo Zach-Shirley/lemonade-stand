@@ -24,10 +24,11 @@ await page.evaluate(() => {
   localStorage.setItem('lemonade-stand:save', JSON.stringify({ v: 1, mode: 'endless', seed: 9, day: 44, cash: 25000, rep: 85, inv: { lemons: 0, sugar: 0, ice: 0, cups: 0 }, recipe: { lemons: 5, sugar: 4, ice: 4, price: 1.2 },
     owned: { corner: true, park: true, beach: true, stadium: true, mall: true, airport: true },
     stands: { corner: st({ helpers: 0, level: 2 }), park: st({ level: 1 }), beach: st({ level: 5, price: 1.6 }), stadium: st({}), mall: st({ helpers: 2 }), airport: st({ price: 2.4 }) },
-    here: 'corner', equip: { sign: 1, radio: 1, cooler: 1, umbrella: 1, juicer: 1, tap: 1, fridge: 1, neon: 1, icemaker: 1 }, stats: {}, history: [] }));
+    here: 'corner', rival: { name: 'Sunny Sips', key: 'beach', price: 1.1, rep: 80, hp: 3, days: 5 }, equip: { sign: 1, radio: 1, cooler: 1, umbrella: 1, juicer: 1, tap: 1, fridge: 1, neon: 1, icemaker: 1 }, stats: {}, history: [] }));
 });
 await page.reload();
 await page.tap('#tContinue');
+await page.screenshot({ path: `${out}/rich-morning.png` });
 await page.tap('[data-tab="stands"]');
 await page.screenshot({ path: `${out}/rich-stands.png` });
 await page.tap('[data-tab="supplies"]');
@@ -36,6 +37,6 @@ await page.tap('#btnOpen');
 for (const k of ['mall', 'airport', 'stadium', 'beach']) { await page.tap(`[data-view="${k}"]`); await page.waitForTimeout(2500); await page.screenshot({ path: `${out}/rich-day-${k}.png` }); }
 await page.tap('#btnSkip');
 await page.screenshot({ path: `${out}/rich-results.png` });
-console.log(await page.evaluate(() => { const R = __lemonade.state.lastResult; return { cups: R.cups, profit: R.profit, stands: R.stands.length, prices: R.prices }; }));
+console.log(await page.evaluate(() => { const R = __lemonade.state.lastResult; return { cups: R.cups, profit: R.profit, stands: R.stands.length, rivalCups: R.rivalCups, rivalNews: R.rivalNews, soldOutAt: R.soldOutAt }; }));
 await browser.close();
 console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no console errors');

@@ -170,7 +170,8 @@ export function newGame(mode = 'season', seed = (Math.random() * 2 ** 31) | 0) {
     stands: { corner: { open: true, helpers: 0, level: 0, price: null } },
     here: 'corner',
     equip: {},
-    stats: { cups: 0, revenue: 0, bestDay: 0, bestCups: 0, soldoutStreak: 0, noSoldoutDays: 0, lemonsBought: 0, peakCash: START_CASH, heatwaveBest: 0, stormProfit: false },
+    stats: { cups: 0, revenue: 0, bestDay: 0, bestCups: 0, soldoutStreak: 0, noSoldoutDays: 0, lemonsBought: 0, peakCash: START_CASH, heatwaveBest: 0, stormProfit: false, rivalsBeaten: 0 },
+    rival: null,
     history: [],
     spent: { supplies: 0, invest: 0 },
     debt: 0,
@@ -192,6 +193,7 @@ export function migrate(s) {
   out.history = Array.isArray(s.history) ? s.history : [];
   out.spent = { supplies: 0, invest: 0, ...(s.spent || {}) };
   out.debt = +s.debt || 0;
+  out.rival = s.rival && LOCATIONS[s.rival.key] ? s.rival : null;
   for (const k of Object.keys(out.stands)) out.stands[k] = { open: false, helpers: 0, level: 0, price: null, ...out.stands[k] };
   if (!out.owned[out.here]) out.here = 'corner';
   out.v = SAVE_VERSION;
@@ -282,6 +284,7 @@ export function expectedTraffic(state, key, weather, temp, info) {
   const heat = heatAt(key, heatOf(temp));
   let t = L.base * wx(key, weather).traffic * (0.55 + 0.75 * Math.pow(heat, L.heatSens)) * (0.6 + state.rep / 100 * 0.8);
   t *= 1 + 0.15 * ((state.stands[key] && state.stands[key].level) || 0);
+  t *= 1 + 0.1 * ((state.stands[key] && state.stands[key].loyal) || 0);
   if (state.equip.sign) t *= 1.12;
   if (state.equip.neon) t *= 1.2;
   t *= eventMult(info, key) * growth(state);
@@ -301,6 +304,7 @@ export const REASONS = {
   pricey:  { text: 'Too pricey', emoji: '💸' },
   soldout: { text: 'Sold out?!', emoji: '😢' },
   line:    { text: 'Line\'s too long', emoji: '⏳' },
+  rival:   { text: 'Went to the rival', emoji: '🏃' },
 };
 
 function tasteOf(recipe, iceUsed, temp, r) {
@@ -352,6 +356,8 @@ export function runDay(state) {
   const shade = state.equip.umbrella && (weather === 'sunny' || weather === 'partly') ? 1.15 : 1;
   const repBoost = 0.85 + state.rep / 330;
 
+  let rivalCups = 0, soldOutAt = null;
+  const rivalBefore = state.rival ? { ...state.rival } : null;
   for (const p of people) {
     perStand[p.key].people++;
     const thirst = r();
@@ -362,7 +368,9 @@ export function runDay(state) {
     const price = prices[p.key];
     const wtp = p.wealth * (0.6 + 0.75 * h) * repBoost * Math.exp(gauss(r) * 0.22) * (info.event === 'heatwave' ? 1.1 : 1);
     let reason;
-    if (price > wtp) reason = 'pricey';
+    const rv = state.rival && state.rival.key === p.key ? state.rival : null;
+    if (rv && r() < rivalPull(state, price)) { reason = 'rival'; rivalCups++; }
+    else if (price > wtp) reason = 'pricey';
     else {
       const hr = Math.min(HOURS - 1, Math.floor(p.t * HOURS));
       if (served[p.key][hr] >= serveRate(state, p.key)) reason = 'line';
@@ -385,7 +393,8 @@ export function runDay(state) {
       }
     }
     tally[reason]++;
-    const paid = !['pricey', 'line', 'soldout'].includes(reason);
+    if (reason === 'soldout' && soldOutAt == null) soldOutAt = p.t;
+    const paid = !['pricey', 'line', 'soldout', 'rival'].includes(reason);
     events.push({ t: p.t, key: p.key, kind: REASONS[reason].good ? 'buy' : 'no', reason, paid, price });
   }
 
@@ -420,7 +429,9 @@ export function runDay(state) {
     repaid = round2(Math.min(state.debt, profit * 0.5, Math.max(0, state.cash)));
     state.cash = round2(state.cash - repaid); state.debt = round2(state.debt - repaid);
   }
+  const rivalNews = rivalDay(state, perStand, rivalCups, stands);
   const summary = {
+    rival: rivalBefore, rivalCups, rivalNews, soldOutAt,
     day: state.day, weather, temp, forecast: info.forecast, event: info.event, gameday: info.gameday,
     stands, perStand, cups: cupsSold, revenue, supplies, repaid, debt: state.debt, rent: costs.rent, wages: costs.wages, profit,
     people: people.length, stoppers, tally, rep: state.rep, repDelta: Math.round((state.rep - prevRep) * 10) / 10,
@@ -443,6 +454,48 @@ export function runDay(state) {
   state.day++;
   if (state.mode === 'season' && state.day > SEASON_DAYS) state.over = true;
   return { events, summary };
+}
+
+// ---------- rival stands ----------
+export const RIVAL_NAMES = ['Sunny Sips', 'The Squeeze', 'Pucker Up', 'Zest Express', 'Citrus Cart', 'Lemon Drop Co.', 'Twist & Shout', 'The Juice Box'];
+// share of stoppers at a contested spot who walk over to the rival
+export function rivalPull(state, price) {
+  const rv = state.rival;
+  if (!rv) return 0;
+  return clamp(0.5 + (price - rv.price) / rv.price * 1.6 + (rv.rep - state.rep) / 110, 0.06, 0.85);
+}
+// after the day: rival loses heart when you outsell it, leaves when its lease ends; maybe a new one arrives
+function rivalDay(state, perStand, rivalCups, stands) {
+  let news = null;
+  const rv = state.rival;
+  if (rv) {
+    const mine = perStand[rv.key] ? perStand[rv.key].cups : 0;
+    if (stands.includes(rv.key) && mine > rivalCups) rv.hp--;
+    rv.days--;
+    if (rv.hp <= 0) {
+      news = { kind: 'beaten', name: rv.name, key: rv.key };
+      state.stats.rivalsBeaten++;
+      const st = state.stands[rv.key]; if (st) st.loyal = Math.min(5, (st.loyal || 0) + 1);
+      state.rep = Math.min(100, state.rep + 4);
+      state.rival = null;
+    } else if (rv.days <= 0) { news = { kind: 'left', name: rv.name, key: rv.key }; state.rival = null; }
+  }
+  const d = state.day;
+  const chance = state.mode === 'endless' ? Math.min(0.3, 0.12 + d * 0.0015) : 0.12;
+  if (!state.rival && !news && d >= 6 && hash(state.seed, d, 50) < chance) {
+    const keys = LOCATION_KEYS.filter((k) => state.owned[k]);
+    const key = keys[Math.floor(hash(state.seed, d, 51) * keys.length)];
+    const tough = Math.min(1, d / 150);
+    const price = Math.round(LOCATIONS[key].wealth * (0.98 - 0.2 * tough) * 20) / 20;
+    state.rival = {
+      name: RIVAL_NAMES[Math.floor(hash(state.seed, d, 52) * RIVAL_NAMES.length)], key, price,
+      rep: Math.round(Math.min(95, 50 + 40 * tough + hash(state.seed, d, 53) * 10)),
+      hp: 3 + Math.floor(tough * 3), days: 7,
+    };
+    state.stats.rivalsSeen = (state.stats.rivalsSeen || 0) + 1;
+    news = { kind: 'arrived', name: state.rival.name, key };
+  }
+  return news;
 }
 
 // Season targets (calibrated by tools/balance.mjs)
@@ -470,7 +523,8 @@ export function estimateStand(state, key, info = today(state)) {
   const wtpMed = LOCATIONS[key].wealth * (0.6 + 0.75 * h) * (0.85 + state.rep / 330);
   // share of stoppers whose willingness beats the price (lognormal, sigma .22)
   const z = Math.log(priceAt(state, key) / wtpMed) / 0.22;
-  const accept = 1 - normCdf(z);
+  let accept = 1 - normCdf(z);
+  if (state.rival && state.rival.key === key) accept *= 1 - rivalPull(state, priceAt(state, key));
   const cap = serveRate(state, key) * HOURS * 0.8;
   return Math.min(cap, n * stopP * accept);
 }
@@ -516,6 +570,7 @@ export function tipFor(state) {
     pricey: 'Lots of people said "Too pricey". Lower the price, or wait for a hotter day.',
     soldout: 'You sold out! Buy more supplies (check lemons, sugar, cups and ice).',
     line: 'The line was too long. A helper or a Second Tap serves people faster.',
+    rival: 'Customers went to the rival. Match their price, or win them back with a better reputation.',
     sour: 'Too sour: add sugar or use fewer lemons.',
     sweet: 'Too sweet: use less sugar or more lemons.',
     watery: 'Watery: use more lemons per pitcher (and keep sugar in step).',
