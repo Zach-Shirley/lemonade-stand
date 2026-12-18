@@ -194,13 +194,18 @@ export function applicants(state, key) {
   const li = LOCATION_KEYS.indexOf(key);
   const out = [];
   let weights = [['steady', 3], ['rookie', 2], ['speedy', 2], ['charmer', 2], ['seller', 2]];
+  // no two applicants share a name, and none shares a name with the crew already here
+  const taken = new Set(state.stands[key] ? crewAt(state, key).map((c) => c.name) : []);
   for (let i = 0; i < 3; i++) {
     // three different traits each day: draw without replacement
     const tot = weights.reduce((a, [, w]) => a + w, 0);
     let roll = hash(state.seed, state.day * 16 + li, 70 + i) * tot, trait = weights[weights.length - 1][0];
     for (const [t, w] of weights) { if (roll < w) { trait = t; break; } roll -= w; }
     weights = weights.filter(([t]) => t !== trait);
-    const name = STAFF_NAMES[Math.floor(hash(state.seed, state.day * 16 + li, 80 + i) * STAFF_NAMES.length)];
+    let ni = Math.floor(hash(state.seed, state.day * 16 + li, 80 + i) * STAFF_NAMES.length);
+    for (let k = 0; k < STAFF_NAMES.length && taken.has(STAFF_NAMES[ni]); k++) ni = (ni + 1) % STAFF_NAMES.length;
+    const name = STAFF_NAMES[ni];
+    taken.add(name);
     out.push({ name, trait });
   }
   return out;
