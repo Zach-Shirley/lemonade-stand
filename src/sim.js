@@ -899,7 +899,20 @@ export function tipFor(state) {
     if (!counts && v >= 3) mixed = true;
     return counts;
   });
+  // a long line only deserves a helper when the customers it lost would pay that helper's wage
+  let lineNote = '';
+  const lineAt = real.findIndex(([k]) => k === 'line');
+  if (lineAt >= 0) {
+    const base = {}; for (const k of SUPPLY_KEYS) base[k] = SUPPLIES[k].base;
+    const margin = Math.max(0, R.revenue / bought - costPerCup(state, base));
+    const worth = t.line * margin, wage = TRAITS.steady.wage;
+    if (worth < wage) {
+      real.splice(lineAt, 1);
+      if (t.line >= 3) lineNote =`${t.line} ${t.line === 1 ? 'person' : 'people'} gave up on the line, worth about $${worth.toFixed(2)}. A helper costs $${wage}/day, so one wouldn't pay for itself yet; keep an eye on it on busy days.`;
+    }
+  }
   const worst = real.sort((a, b) => b[1] - a[1])[0];
+  if ((!worst || worst[1] < 3) && lineNote) return lineNote;
   if (!worst || worst[1] < 3) {
     if (mixed) return 'A few taste complaints both ways (like "too sour" and "too sweet") are normal: everyone\'s taste is a little different. Your recipe is close; keep it.';
     // a newcomer sitting on cash: point at the next way to grow
@@ -911,7 +924,7 @@ export function tipFor(state) {
   const map = {
     pricey: 'Lots of people said "Too pricey". Lower the price, or wait for a hotter day.',
     soldout: 'You sold out! Buy more supplies (check lemons, sugar, cups and ice).',
-    line: 'The line was too long. A helper or a Second Tap serves people faster.',
+    line: `The line was too long: ${t.line} people gave up. A helper (Stands tab) or a Second Tap serves people faster.`,
     fruity: 'Too much strawberry: use fewer strawberries in the pink lemonade.',
     bland: '"Where\'s the strawberry?": add strawberries to the pink lemonade.',
     bitter: 'Too bitter: fewer tea bags or a little more sugar in the iced tea.',
