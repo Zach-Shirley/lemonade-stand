@@ -183,3 +183,34 @@ test('city events run several days, come with notice, and move traffic or spendi
   }
   assert.ok(found > 60 && kinds.size === 4, `found ${found} events of ${kinds.size} kinds`);
 });
+
+test('price tips come from the forecast and never contradict themselves', async () => {
+  const sim = await import('../src/sim.js');
+  let raise = 0, lower = 0, fits = 0;
+  for (let seed = 1; seed <= 25; seed++) {
+    const s = sim.newGame('season', seed);
+    for (let d = 0; d < 20 && !s.over; d++) {
+      if (d === 6) buyLocation(s, 'park');
+      if (d === 9 && s.stands.park) s.stands.park.price = 1.6; // one stand with its own price
+      if (seed % 3 === 0) s.recipe.price = [0.5, 0.9, 1.5][d % 3];
+      const tip = sim.tipFor(s);
+      assert.ok(!/nudging the price up|Lower the price|Match their price/.test(tip), tip);
+      const a = sim.priceAdvice(s);
+      if (a) {
+        const said = tip.match(/(Raise|Lower) it on/);
+        if (said) { assert.equal(said[1] === 'Raise', a.best > a.cur, tip); assert.ok(a.off); }
+        if (/suits today's forecast/.test(tip)) assert.ok(!a.off, tip);
+        said ? (said[1] === 'Raise' ? raise++ : lower++) : fits++;
+        // taking the advice settles it: the same morning, the tip no longer asks for a change
+        if (a.off) {
+          const keep = a.where === 'recipe' ? s.recipe.price : s.stands[a.keys[0]].price;
+          a.where === 'recipe' ? (s.recipe.price = a.best) : (s.stands[a.keys[0]].price = a.best);
+          assert.ok(!sim.priceAdvice(s).off || sim.priceAdvice(s).keys.join() !== a.keys.join(), 'advice is stable once followed');
+          a.where === 'recipe' ? (s.recipe.price = keep) : (s.stands[a.keys[0]].price = keep);
+        }
+      }
+      stockFor(s, 150); runDay(s);
+    }
+  }
+  assert.ok(raise > 5 && lower > 5 && fits > 5, `raise ${raise} lower ${lower} fits ${fits}`);
+});

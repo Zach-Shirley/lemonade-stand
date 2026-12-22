@@ -16,8 +16,14 @@ for (let seed = 1; seed <= N; seed++) {
       const ps = s.lastResult?.perStand || {};
       return Object.keys(s.stands).filter((k) => s.stands[k].open).sort((a, b) => (ps[b]?.cups || 0) - (ps[a]?.cups || 0))[0];
     };
+    // old wording (v1.7.2 and before) and the forecast price advice (v1.8)
     if (/Lower the price/.test(tip)) s.recipe.price = Math.max(0.5, Math.round((s.recipe.price - 0.1) * 100) / 100);
     else if (/nudging the price up/.test(tip)) s.recipe.price = Math.round((s.recipe.price + 0.05) * 100) / 100;
+    const m = tip.match(/about \$(\d+\.\d\d) earns the most at (?:the (.+?)|your stands);/);
+    if (m) {
+      const k = m[2] && S.LOCATION_KEYS.find((x) => S.LOCATIONS[x].name === m[2]);
+      if (k && s.stands[k].price != null) s.stands[k].price = +m[1]; else s.recipe.price = +m[1];
+    }
     if (/You have enough for the/.test(tip)) {
       const next = S.LOCATION_KEYS.find((k) => !s.owned[k]);
       if (next) S.buyLocation(s, next);

@@ -878,10 +878,56 @@ export function stockFor(state, cups, info = today(state)) {
   return bought;
 }
 
-// Short morning tip that reacts to the last day.
+// The price that earns the most today, from the same forecast estimate that "Stock up" uses.
+// tools/pricecheck.mjs checks it against real days: within 10 cents of the best real price at every spot and
+// weather, and a season priced this way beats one priced 5-15% higher or lower. At that price about 1 in 5
+// people who stop still say "Too pricey", so a "Too pricey" count on its own is not a reason to change.
+function standProfit(state, key, info) {
+  const e = estimateStandMix(state, key, info);
+  let v = 0;
+  for (const d in e.mix) v += e.mix[d] * (drinkPriceAt(state, key, d) - drinkCost(state, info.prices, d));
+  return v;
+}
+export const PRICE_SLACK = 0.1; // inside this, profit is within about 5% of the best
+export function priceAdvice(state, info = today(state)) {
+  const open = openStands(state);
+  if (!open.length) return null;
+  const groups = [];
+  const shared = open.filter((k) => state.stands[k].price == null);
+  if (shared.length) groups.push({ keys: shared, where: 'recipe', get: () => state.recipe.price, set: (v) => { state.recipe.price = v; } });
+  for (const k of open) if (state.stands[k].price != null) groups.push({ keys: [k], where: 'stand', get: () => state.stands[k].price, set: (v) => { state.stands[k].price = v; } });
+  let pick = null;
+  for (const g of groups) {
+    const cur = g.get();
+    const value = () => g.keys.reduce((a, k) => a + standProfit(state, k, info), 0);
+    const curV = value();
+    let best = cur, bestV = curV;
+    for (let c = 40; c <= 600; c += 5) { g.set(c / 100); const v = value(); if (v > bestV + 1e-9) { bestV = v; best = c / 100; } }
+    g.set(cur);
+    const a = { keys: g.keys, where: g.where, cur, best, gain: bestV - curV };
+    if (!pick || a.gain > pick.gain) pick = a;
+  }
+  pick.off = Math.abs(pick.cur - pick.best) > PRICE_SLACK + 1e-9 && pick.gain >= 1;
+  return pick;
+}
+export function priceTip(state, info = today(state)) {
+  const a = priceAdvice(state, info);
+  if (!a) return '';
+  const f = shownForecast(state, info);
+  const where = a.keys.length > 1 ? 'your stands' : `the ${LOCATIONS[a.keys[0]].name}`;
+  const tab = a.where === 'recipe' ? 'Recipe tab' : 'Stands tab';
+  const m = (v) => '$' + v.toFixed(2);
+  if (!a.off) return `Your price (${m(a.cur)}) suits today's forecast at ${where}.`;
+  return `For today's forecast (${WEATHER[f.weather].name.toLowerCase()}, ${f.temp}°F), about ${m(a.best)} earns the most at ${where}; you're charging ${m(a.cur)}. ${a.best > a.cur ? 'Raise' : 'Lower'} it on the ${tab}.`;
+}
+const PRICEY_NORMAL = 'Some "Too pricey" is normal at a good price: about 1 in 5 people who stop.';
+
+// Short morning tip that reacts to the last day. Price advice always comes from today's forecast.
 export function tipFor(state) {
   const R = state.lastResult;
-  if (!R) return 'Tap "Stock up" to buy about the right supplies for today, then open the stand. The recipe starts out balanced. Watch what customers say: lots of "Too pricey" means lower the price.';
+  const pt = priceTip(state), off = priceAdvice(state)?.off;
+  const withPrice = (txt) => (off ? `${txt} ${pt}` : txt);
+  if (!R) return `Tap "Stock up" to buy about the right supplies for today, then open the stand. The recipe starts out balanced. ${pt} ${PRICEY_NORMAL}`;
   const t = R.tally;
   // taste complaints come in opposite pairs, and every customer's taste differs a little. Only a lopsided
   // pair is worth acting on; an even split means the recipe sits in the middle where it should.
@@ -891,8 +937,8 @@ export function tipFor(state) {
   let mixed = false;
   const real = Object.entries(t).filter(([k, v]) => {
     if (REASONS[k].good) return false;
-    // at a profitable price some people always say no; only a big share means it's too high
-    if (k === 'pricey') return v >= stopped * 0.4;
+    // "Too pricey" is handled by the forecast price advice, not by counting complaints
+    if (k === 'pricey') return false;
     if (!isTasteFlaw(k)) return true;
     const opp = t[OPP[k]] || 0;
     const counts = v >= 5 && v >= bought * 0.2 && v >= 2 * opp;
@@ -912,24 +958,23 @@ export function tipFor(state) {
     }
   }
   const worst = real.sort((a, b) => b[1] - a[1])[0];
-  if ((!worst || worst[1] < 3) && lineNote) return lineNote;
+  if ((!worst || worst[1] < 3) && lineNote) return withPrice(lineNote);
   if (!worst || worst[1] < 3) {
+    if (off) return pt;
     if (mixed) return 'A few taste complaints both ways (like "too sour" and "too sweet") are normal: everyone\'s taste is a little different. Your recipe is close; keep it.';
     // a newcomer sitting on cash: point at the next way to grow
     const next = LOCATION_KEYS.find((k) => !state.owned[k]);
     if (next && state.owned && state.cash >= LOCATIONS[next].cost + 80 && (state.mode !== 'season' || state.day <= SEASON_DAYS - 6)) return `You have enough for the ${LOCATIONS[next].name} (${'$' + LOCATIONS[next].cost}). A second stand with a helper is how a season reaches a medal: see the Stands tab.`;
-    if (t.pricey >= stopped * 0.2) return 'Some people found it pricey, most paid. That\'s about the right price for that weather: charge more on hot days, less on cool ones.';
-    return 'Customers were happy yesterday. Try nudging the price up a little.';
+    return `${pt} ${t.pricey >= stopped * 0.12 ? PRICEY_NORMAL : 'Hot days and a good reputation raise the best price; cool or rainy days lower it.'}`;
   }
   const map = {
-    pricey: 'Lots of people said "Too pricey". Lower the price, or wait for a hotter day.',
     soldout: 'You sold out! Buy more supplies (check lemons, sugar, cups and ice).',
     line: `The line was too long: ${t.line} people gave up. A helper (Stands tab) or a Second Tap serves people faster.`,
     fruity: 'Too much strawberry: use fewer strawberries in the pink lemonade.',
     bland: '"Where\'s the strawberry?": add strawberries to the pink lemonade.',
     bitter: 'Too bitter: fewer tea bags or a little more sugar in the iced tea.',
     plain: 'Iced tea needs sugar: add a scoop or two.',
-    rival: 'Customers went to the rival. Match their price, or win them back with a better reputation.',
+    rival: `${t.rival} customers went to the rival. Outsell them on more days to drive them off; a better reputation pulls people back too.`,
     sour: 'Too sour: add sugar or use fewer lemons.',
     sweet: 'Too sweet: use less sugar or more lemons.',
     watery: 'Watery: use more lemons per pitcher (and keep sugar in step).',
@@ -937,5 +982,5 @@ export function tipFor(state) {
     warm: 'Warm drinks: add more ice per cup, especially on hot days.',
     icy: 'Too icy: use less ice per cup on cool days.',
   };
-  return map[worst[0]] || '';
+  return withPrice(map[worst[0]] || '');
 }

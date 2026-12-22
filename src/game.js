@@ -4,7 +4,7 @@ import {
   growth, costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, CITY_EVENTS, cityAhead, TRAITS, crewAt, applicants, hire, letGo, MAX_HELPERS, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
   STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
   takeLoan, worth, starterCost, LOAN,
-  HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, OPEN_HOUR, HOURS, round2,
+  HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, priceAdvice, OPEN_HOUR, HOURS, round2,
 } from './sim.js';
 import { ACHIEVEMENTS } from './achievements.js';
 import { createScene, drawTitleArt } from './scene.js';
@@ -186,7 +186,7 @@ function renderMorning() {
       ${state.rival ? `<div class="tip rival">⚔️ <b>${esc(state.rival.name)}</b> is selling at your ${LOCATIONS[state.rival.key].name} for ${money(state.rival.price, true)} (reputation ${state.rival.rep}). Outsell them ${state.rival.hp} more day${state.rival.hp === 1 ? '' : 's'} to drive them off and win loyal customers there. Their lease runs ${state.rival.days} more day${state.rival.days === 1 ? '' : 's'}.</div>` : ''}
       ${(() => { const c = cityAhead(state.seed, state.day); return c ? `<div class="tip city">📅 <b>Coming up in ${c.inDays} day${c.inDays === 1 ? '' : 's'}:</b> ${cityText(c, true)}</div>` : ''; })()}
       <div id="dayTips"></div>
-      <div class="tip">💡 ${esc(tipFor(state))}</div>
+      <div class="tip" id="mainTip">💡 ${esc(tipFor(state))}</div>
       <div class="tabs">
         ${tabBtn('supplies', '🛒', 'Supplies')}${tabBtn('recipe', '🍋', 'Recipe')}${tabBtn('stands', '📍', 'Stands')}${tabBtn('shop', '🔧', 'Shop')}
       </div>
@@ -228,12 +228,18 @@ function refresh(info = today(state)) { save(); updateHud(); renderPanel(info); 
 function updateDayTips(info = today(state)) {
   const el = $('#dayTips'); if (!el) return;
   const fc = $('#fcExpect'); if (fc) fc.textContent = '~' + estimateCups(state, info);
-  const g = growth(state), losers = [];
+  const mt = $('#mainTip'); if (mt) mt.textContent = '💡 ' + tipFor(state);
+  // judge each stand at the price the tip recommends, so "close it" never contradicts "raise the price"
+  const g = growth(state), losers = [], adv = priceAdvice(state, info);
   for (const k of openStands(state)) {
     const wages = crewAt(state, k).reduce((a, c) => a + TRAITS[c.trait].wage, 0);
     const fixed = Math.round(LOCATIONS[k].rent * g) + wages;
     if (!fixed) continue;
+    const st = state.stands[k], useBest = adv && adv.off && adv.keys.includes(k);
+    const keepR = state.recipe.price, keepS = st.price;
+    if (useBest) adv.where === 'recipe' ? (state.recipe.price = adv.best) : (st.price = adv.best);
     const margin = estimateStand(state, k, info) * (priceAt(state, k) - costPerCup(state, info.prices));
+    state.recipe.price = keepR; st.price = keepS;
     if (margin < fixed - 3) losers.push([k, fixed - margin]);
   }
   el.innerHTML = losers.length ? `<div class="tip warn-tip">☔ <b>Slow day ahead.</b> ${losers.map(([k, v]) => `The ${LOCATIONS[k].name} is likely to lose about ${money(v)}`).join('; ')}. Rent and wages are paid only at open stands, so you can close ${losers.length > 1 ? 'them' : 'it'} for today in the Stands tab.</div>` : '';
@@ -775,7 +781,7 @@ function openHelp(fromMenu) {
     <p><b>Recipe.</b> Lemons and sugar go in each pitcher (10 cups). Most people like about 5 lemons to 4 sugar. Hotter days want more ice per cup.</p>
     <p><b>Cookies.</b> Start selling cookies in the Recipe tab. Drink buyers often add one, most at lunchtime and on cool days. A third of leftovers go stale overnight.</p>
     <p><b>Menu.</b> Add Pink Lemonade (strawberries) and Iced Tea (tea bags) in the Recipe tab. Every passerby has a favorite drink; families love pink lemonade, shoppers, travelers and fans like iced tea, especially on cool days. People who find their favorite stop more and pay more.</p>
-    <p><b>Price.</b> Hot days, rich crowds and a good reputation let you charge more. Watch for "Too pricey".</p>
+    <p><b>Price.</b> Hot days, rich crowds and a good reputation let you charge more. The morning tip names the price that earns the most for today's forecast. At a good price about 1 in 5 people who stop still say "Too pricey"; that's normal.</p>
     <p><b>Customers tell you why.</b> "Too sour", "Watery", "It's warm!", "Sold out", "Line's too long". The morning tip reads yesterday's complaints for you.</p>
     <p><b>Reputation</b> carries over. Happy customers bring more people and let you raise prices. Selling out or long lines hurt it.</p>
     <p><b>Supplies spoil.</b> Ice melts overnight and 20% of lemons go bad, unless you own a cooler or fridge.</p>
