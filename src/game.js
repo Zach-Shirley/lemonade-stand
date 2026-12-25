@@ -826,6 +826,26 @@ document.addEventListener('keydown', (e) => {
   if (playing && ['1', '2', '4'].includes(k)) screen.querySelector(`[data-speed="${k}"]`)?.click();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && playing && !playing.paused) openMenu(); });
+// Clicking into another window pauses a running day too. The click that brings the player back can land on
+// the pause menu, so the first press after returning is swallowed (whether focus arrives before or after it).
+let blurGuard = false, swallowUntil = 0, guardTimer = 0;
+window.addEventListener('blur', () => {
+  if (!playing || playing.paused) return;
+  openMenu();
+  blurGuard = true; clearTimeout(guardTimer);
+});
+window.addEventListener('focus', () => {
+  if (!blurGuard) return;
+  clearTimeout(guardTimer);
+  guardTimer = setTimeout(() => { blurGuard = false; }, 600);
+});
+for (const type of ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click']) {
+  window.addEventListener(type, (e) => {
+    const down = type === 'pointerdown' || type === 'mousedown' || type === 'touchstart';
+    if (down && blurGuard) { blurGuard = false; clearTimeout(guardTimer); swallowUntil = performance.now() + 800; }
+    if (performance.now() < swallowUntil) { e.preventDefault(); e.stopImmediatePropagation(); if (type === 'click') swallowUntil = 0; }
+  }, { capture: true, passive: false });
+}
 
 // test hook
 window.__lemonade = { get state() { return state; }, get meta() { return meta; }, money };
