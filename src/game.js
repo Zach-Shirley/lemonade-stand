@@ -105,7 +105,7 @@ function renderTitle() {
   screen.innerHTML = `
     <div class="title">
       <canvas id="titleArt" width="220" height="170"></canvas>
-      <h1>Lemonade<br>Stand</h1>
+      <h1>Lemonade <br>Stand</h1>
       <p class="tag">Read the forecast. Mix the perfect cup. Grow from one corner stand to the stadium gate.</p>
       <div class="btns">
         ${has ? `<button class="btn primary" id="tContinue">▶ Continue (${state.mode === 'season' ? 'Day ' + state.day + ' of ' + SEASON_DAYS : 'Endless day ' + state.day})</button>` : `<button class="btn primary" id="tPlay">▶ Play a season</button>`}

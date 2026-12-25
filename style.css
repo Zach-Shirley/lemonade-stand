@@ -201,3 +201,12 @@ table.scores th { color: var(--dim); font-weight: 700; font-size: 12px; }
 .drink-chip { padding: 9px 4px; border-radius: 12px; background: var(--card); font-weight: 800; font-size: 13px; white-space: nowrap; color: var(--dim); }
 .drink-chip.on { background: var(--lemon); color: #3a2600; }
 .drink-chip.locked { opacity: .7; }
+
+/* Phones on their side: a smaller title, so the start button is on screen */
+@media (max-height: 500px) and (orientation: landscape) {
+  .title { gap: 8px; padding: 10px 20px 20px; }
+  .title canvas { width: 124px; height: 96px; border-radius: 12px; }
+  .title h1 { font-size: 30px; }
+  .title h1 br { display: none; }
+  .title p.tag { margin: 0; max-width: none; }
+}
