@@ -214,3 +214,23 @@ test('price tips come from the forecast and never contradict themselves', async 
   }
   assert.ok(raise > 5 && lower > 5 && fits > 5, `raise ${raise} lower ${lower} fits ${fits}`);
 });
+
+test('a finished season can be continued until its score is recorded', async () => {
+  const sim = await import('../src/sim.js');
+  const s = newGame('season', 9);
+  assert.ok(!sim.canContinue(null)); assert.ok(sim.canContinue(s));
+  s.day = SEASON_DAYS; stockFor(s, 20); runDay(s);
+  assert.equal(s.over, true);
+  const saved = migrate(JSON.parse(JSON.stringify(s)));
+  assert.ok(sim.canContinue(saved), 'left on the last day: not scored yet');
+  assert.ok(!sim.canContinue(migrate({ ...saved, scored: true })), 'already scored: nothing left to continue');
+});
+
+test('letting the last working helper go reopens your own stand', async () => {
+  const sim = await import('../src/sim.js');
+  const s = newGame('season', 9); s.cash = 5000; buyLocation(s, 'park');
+  s.stands.corner.open = false; s.stands.park.open = true; s.stands.park.helpers = 1;
+  assert.deepEqual(sim.openStands(s), ['park']);
+  assert.ok(sim.letGo(s, 'park', 0));
+  assert.deepEqual(sim.openStands(s), ['corner']);
+});

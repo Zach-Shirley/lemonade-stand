@@ -224,6 +224,8 @@ export function letGo(state, key, i) {
   st.crew = crewAt(state, key);
   st.crew.splice(i, 1);
   st.helpers = st.crew.length;
+  // at least one stand has to open: if that was the last one, yours opens again
+  if (!openStands(state).length) state.stands[state.here].open = true;
   return true;
 }
 
@@ -567,6 +569,9 @@ function tasteOf(recipe, iceUsed, temp, r) {
   parts.sort((a, b) => b[0] - a[0]);
   return { taste, flaw: parts[0][1] };
 }
+
+// A finished season stays continuable until its score is recorded, so leaving on the last day loses nothing.
+export function canContinue(state) { return !!state && (!state.over || !state.scored); }
 
 // Run the whole day. Mutates state and returns {events, summary}.
 export function runDay(state) {

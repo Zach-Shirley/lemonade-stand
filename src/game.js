@@ -1,5 +1,5 @@
 import {
-  newGame, migrate, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
+  newGame, migrate, canContinue, today, shownForecast, buy, buyLocation, buyEquip, packPrice, runDay, dayInfo,
   SUPPLIES, SUPPLY_KEYS, LOCATIONS, LOCATION_KEYS, EQUIPMENT, EQUIP_KEYS, WEATHER, EVENTS, REASONS,
   growth, costPerCup, cupsPerPitcher, estimateStand, estimateStandMix, DRINKS, DRINK_KEYS, recipeOf, drinkOwned, menu, buyDrink, CITY_EVENTS, cityAhead, TRAITS, crewAt, applicants, hire, letGo, MAX_HELPERS, COOKIE, buyCookies, cookiesOn, cookiePriceAt, expectedCookies, drinkCost, drinkPriceAt, makeableCups, makeableInfo, openStands, dailyCosts, estimateCups, stockFor, expectedTraffic, serveRate,
   STAND_LEVELS, MAX_LEVEL, upgradeCost, buyUpgrade, priceAt,
@@ -100,7 +100,7 @@ function renderTitle() {
   stopLoops();
   state = loadState();
   hud.hidden = true;
-  const has = state && !state.over;
+  const has = canContinue(state);
   const best = meta.scores.season[0];
   screen.innerHTML = `
     <div class="title">
@@ -108,7 +108,7 @@ function renderTitle() {
       <h1>Lemonade <br>Stand</h1>
       <p class="tag">Read the forecast. Mix the perfect cup. Grow from one corner stand to the stadium gate.</p>
       <div class="btns">
-        ${has ? `<button class="btn primary" id="tContinue">▶ Continue (${state.mode === 'season' ? 'Day ' + state.day + ' of ' + SEASON_DAYS : 'Endless day ' + state.day})</button>` : `<button class="btn primary" id="tPlay">▶ Play a season</button>`}
+        ${has ? `<button class="btn primary" id="tContinue">▶ Continue (${state.mode === 'season' ? 'Day ' + Math.min(state.day, SEASON_DAYS) + ' of ' + SEASON_DAYS : 'Endless day ' + state.day})</button>` : `<button class="btn primary" id="tPlay">▶ Play a season</button>`}
         ${has ? `<button class="btn" id="tPlay">New 30-day season</button>` : ''}
         <button class="btn" id="tEndless">♾ Endless summer</button>
         <div class="small-row">
@@ -447,7 +447,11 @@ function bindPanel(info) {
   p.querySelectorAll('[data-hire]').forEach((b) => (b.onclick = () => { sfx.click(); showHiring(b.dataset.hire, info); }));
   p.querySelectorAll('[data-fire]').forEach((b) => (b.onclick = () => {
     const [k, i] = b.dataset.fire.split(':'); const c = crewAt(state, k)[+i];
-    if (letGo(state, k, +i)) { sfx.click(); toast(`${c.name} has left the ${LOCATIONS[k].name}.`); refresh(info); }
+    const wasOpen = state.stands[state.here].open;
+    if (letGo(state, k, +i)) {
+      sfx.click(); refresh(info);
+      toast(`${c.name} has left the ${LOCATIONS[k].name}.${!wasOpen && state.stands[state.here].open ? ` At least one stand has to open, so your ${LOCATIONS[state.here].name} is open again.` : ''}`);
+    }
   }));
   p.querySelectorAll('[data-sprice]').forEach((b) => (b.onclick = () => {
     const [k, d] = b.dataset.sprice.split(':'); const st = state.stands[k];
