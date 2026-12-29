@@ -172,7 +172,7 @@ function renderMorning() {
   const ev = info.event ? EVENTS[info.event] : null;
   const firstDay = state.day === 1 && !state.history.length;
   screen.innerHTML = `
-    <div class="morning"><div class="plan">
+    <div class="morning on-${tab}"><div class="plan">
       <div class="forecast ${cls}">
         <div class="fc-icon">${W.icon}</div>
         <div class="fc-main">

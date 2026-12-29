@@ -263,3 +263,5 @@ table.scores th { color: var(--dim); font-weight: 700; font-size: 12px; }
   .day .day-stats { grid-area: stats; } .day .feed { grid-area: feed; max-height: calc(100vh - 262px); overflow: hidden; } .day .speed-bar { grid-area: speed; }
   .day .speed-bar .btn { padding-left: 4px; padding-right: 4px; }
 }
+/* upright phones: the other tabs get the room */
+@media (max-width: 699px) { .morning:not(.on-supplies) #grow { display: none; } }
