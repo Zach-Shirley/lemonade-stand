@@ -210,3 +210,56 @@ table.scores th { color: var(--dim); font-weight: 700; font-size: 12px; }
   .title h1 br { display: none; }
   .title p.tag { margin: 0; max-width: none; }
 }
+
+/* things to save up for */
+.plan, .work { display: contents; }
+.grow-h { display: flex; justify-content: space-between; align-items: baseline; margin: 10px 14px 5px; font-size: 13.5px; }
+.grow-h span { color: var(--dim); font-size: 12.5px; }
+.grow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; margin: 0 12px; }
+.gcard { background: var(--card); border: 2px solid var(--line); border-radius: 14px; padding: 7px 7px 8px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; min-width: 0; }
+.gcard .g-ic { font-size: 26px; line-height: 1.1; }
+.gcard b { font-size: 13.5px; line-height: 1.15; }
+.gcard small { color: var(--mint); font-size: 12px; line-height: 1.2; }
+.gcard em { font-style: normal; font-weight: 800; font-size: 12px; color: var(--dim); }
+.g-bar { width: 100%; height: 6px; border-radius: 4px; background: var(--bg); overflow: hidden; margin: auto 0 2px; }
+.g-bar i { display: block; height: 100%; border-radius: 4px; background: var(--lemon); }
+.gcard.can em { color: var(--lemon2); }
+.gcard.easy { border-color: var(--lemon); background: var(--card2); }
+.gcard.easy em { background: linear-gradient(#ffe066, #ffc21a); color: #3a2600; border-radius: 8px; padding: 2px 10px; }
+
+/* computers and phones on their side: the plan on the left, supplies and the rest on the right */
+@media (min-width: 1000px), (min-width: 700px) and (max-height: 500px) {
+  #app { max-width: 1180px; }
+  .morning { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 0 6px; align-items: start; }
+  .plan { display: block; padding-bottom: 14px; }
+  .work { display: flex; flex-direction: column; min-height: calc(100vh - 66px); }
+}
+@media (min-width: 1000px) and (min-height: 501px) {
+  .morning .forecast { padding: 20px; }
+  .fc-icon { font-size: 62px; } .fc-temp { font-size: 30px; } .fc-expect b { font-size: 32px; }
+  .plan .tip { font-size: 15px; padding: 12px 14px; }
+  .grow-h { font-size: 17px; margin-top: 18px; } .grow-h span { font-size: 14px; }
+  .grow { gap: 12px; }
+  .gcard { padding: 18px 12px 16px; gap: 7px; }
+  .gcard .g-ic { font-size: 56px; } .gcard b { font-size: 17px; } .gcard small, .gcard em { font-size: 14px; }
+  .g-bar { height: 9px; margin-top: 8px; }
+  .day { display: grid; flex: none; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "tabs tabs" "scene stats" "scene feed" "scene speed"; }
+  .day .stand-tabs { grid-area: tabs; }
+  .day .scene-wrap { grid-area: scene; height: min(calc(100vh - 150px), 600px); }
+  .day .day-stats { grid-area: stats; } .day .feed { grid-area: feed; } .day .speed-bar { grid-area: speed; }
+  .day .feed div { font-size: 15px; padding: 8px 12px; }
+}
+@media (min-width: 700px) and (max-height: 500px) {
+  .plan { display: flex; flex-direction: column; }
+  .plan .tip, .plan #dayTips { order: 1; }
+  .plan .forecast { margin-top: 8px; padding: 7px 12px; }
+  .plan .fc-icon { font-size: 32px; } .plan .fc-temp { font-size: 19px; } .plan .fc-sub { display: none; }
+  .plan .fc-event { margin-top: 3px; padding: 2px 8px; font-size: 11.5px; border-radius: 9px; }
+  .grow-h { margin-top: 7px; }
+  .work .tabs { margin-top: 8px; }
+  .day { display: grid; flex: none; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "tabs tabs" "scene stats" "scene feed" "scene speed"; }
+  .day .stand-tabs { grid-area: tabs; }
+  .day .scene-wrap { grid-area: scene; height: calc(100vh - 130px); }
+  .day .day-stats { grid-area: stats; } .day .feed { grid-area: feed; max-height: calc(100vh - 262px); overflow: hidden; } .day .speed-bar { grid-area: speed; }
+  .day .speed-bar .btn { padding-left: 4px; padding-right: 4px; }
+}

@@ -19,6 +19,7 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 - **Rival stands.** From day 6, a competitor sometimes sets up at one of your spots with its own price and reputation and pulls customers away ("Went to the rival"). Outsell it for a few days and it gives up: you win +10% loyal customers at that spot for good (up to five times) and a reputation bump. Otherwise its lease runs out after a week. In endless, rivals come more often and get cheaper and better liked over time.
 - **Selling out.** When you run out, the stand shows a SOLD OUT sign and the day's results say what time it happened.
 - **Money trouble.** You can't open if you can't cover today's rent and wages. If you can't afford supplies at all, your family lends you $40, repaid from half of each profitable day; anything still owed counts against your season score.
+- **Save up for.** The morning screen shows up to three things worth buying next: a new spot, something for the menu (or a better stand) and a piece of equipment. Each card shows its picture, about what it adds a day and how far you are. It lights up when you can buy it and still pay for supplies, rent and wages; one tap buys it, and a new spot opens with a helper and a sensible price.
 - **Equipment.** Chalk sign, weather radio, cooler, shade umbrella, juicer, second tap, fridge, neon sign, ice machine.
 - **Events.** Heatwaves, marathons, boardwalk festivals, street parades, stadium game days, lemon gluts and sugar shortages.
 - **Season:** 30 days with bronze, silver and gold cash targets ($1,200 / $2,400 / $5,000) and a score table. **Endless summer** never ends and the town keeps growing.
@@ -36,6 +37,8 @@ A day-by-day business sim for phone and desktop. Each morning you check the weat
 | Smart | Recipe and price tuned to the forecast, full drink menu, grows stands, staff and equipment | about $2,130 |
 
 Targets: bronze $1,200, silver $2,400, gold $5,000. Naive play never medals and casual play reaches bronze about 1 time in 8; with drinks, cookies, staff picks and city events the smart bot medals in 95% of seasons, silver or better 47%, gold 6%.
+
+Save-up cards (`node tools/growth.mjs 100`): a newcomer who stocks up, follows the tips and buys from the cards ends seasons at a median of $2,200 to $2,400 whichever kind of card they favor, against about $1,290 with the same play and no purchases; the worst tenth of those seasons still ends above $1,280, and loans are rare (at most 1 season in 20). Silver goes from never to 40-49%. No simulated newcomer reached gold.
 
 Long arc (`node tools/arc.mjs 6 160`, smart bot in endless with the full menu, cookies, staff picks and city events, median day): park 14, boardwalk 23, stadium 32, all equipment 33, first café 38, mall 46, airport 65, $10k cash 62, $100k cash 132. At roughly a minute a day that is well over two hours of goals.
 

@@ -6,6 +6,7 @@ import {
   takeLoan, worth, starterCost, LOAN,
   HELPER_WAGE, SEASON_DAYS, TARGETS, medalFor, tipFor, priceAdvice, OPEN_HOUR, HOURS, round2,
 } from './sim.js';
+import { growthCards, buyGrowth } from './grow.js';
 import { ACHIEVEMENTS } from './achievements.js';
 import { createScene, drawTitleArt } from './scene.js';
 import { sfx, setMuted, isMuted } from './audio.js';
@@ -171,7 +172,7 @@ function renderMorning() {
   const ev = info.event ? EVENTS[info.event] : null;
   const firstDay = state.day === 1 && !state.history.length;
   screen.innerHTML = `
-    <div class="morning">
+    <div class="morning"><div class="plan">
       <div class="forecast ${cls}">
         <div class="fc-icon">${W.icon}</div>
         <div class="fc-main">
@@ -187,6 +188,7 @@ function renderMorning() {
       ${(() => { const c = cityAhead(state.seed, state.day); return c ? `<div class="tip city">📅 <b>Coming up in ${c.inDays} day${c.inDays === 1 ? '' : 's'}:</b> ${cityText(c, true)}</div>` : ''; })()}
       <div id="dayTips"></div>
       <div class="tip" id="mainTip">💡 ${esc(tipFor(state))}</div>
+      <div id="grow"></div></div><div class="work">
       <div class="tabs">
         ${tabBtn('supplies', '🛒', 'Supplies')}${tabBtn('recipe', '🍋', 'Recipe')}${tabBtn('stands', '📍', 'Stands')}${tabBtn('shop', '🔧', 'Shop')}
       </div>
@@ -195,11 +197,11 @@ function renderMorning() {
         <div class="go-info" id="goInfo"></div>
         <button class="btn green" id="btnOpen">Open for the day ▶</button>
       </div>
-    </div>`;
+    </div></div>`;
   screen.querySelectorAll('.tab').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sfx.click(); renderMorning(); }));
   $('#btnOpen').onclick = () => tryOpen();
   renderPanel(info);
-  updateGoInfo(info); updateDayTips(info);
+  updateGoInfo(info); updateDayTips(info); renderGrow(info);
   if (firstDay && makeable() === 0) $('#stockBtn')?.classList.add('coach');
 }
 function tabBtn(id, icon, label) {
@@ -223,7 +225,32 @@ function renderPanel(info) {
   else p.innerHTML = shopHtml();
   bindPanel(info);
 }
-function refresh(info = today(state)) { save(); updateHud(); renderPanel(info); updateGoInfo(info); updateDayTips(info); }
+function refresh(info = today(state)) { save(); updateHud(); renderPanel(info); updateGoInfo(info); updateDayTips(info); renderGrow(info); }
+// three things to save up for, one tap to buy
+function renderGrow(info) {
+  const el = $('#grow'); if (!el) return;
+  const cards = growthCards(state);
+  const goal = state.mode === 'season' && [['🥉', 'Bronze', TARGETS.bronze], ['🥈', 'Silver', TARGETS.silver], ['🥇', 'Gold', TARGETS.gold]].find(([, , v]) => state.cash < v);
+  if (!cards.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="grow-h"><b>Save up for</b>${goal ? `<span>${goal[0]} ${goal[1]} at ${money(goal[2])}</span>` : ''}</div>
+    <div class="grow">${cards.map((c, i) => {
+    const can = state.cash >= c.cost, easy = state.cash - c.cost >= c.keep;
+    return `<button class="gcard ${can ? 'can' : ''} ${easy ? 'easy' : ''}" data-grow="${i}" title="${esc(c.words)}">
+        <span class="g-ic">${c.icon}</span><b>${c.name}</b>
+        <small>${c.gain >= 1 ? `about +${money(c.gain)} a day` : c.words}</small>
+        <span class="g-bar"><i style="width:${Math.min(100, Math.max(0, state.cash / c.cost * 100))}%"></i></span>
+        <em>${can ? (easy ? `Buy ${money(c.cost)}` : `${money(c.cost)}, tight today`) : `${money(Math.ceil(c.cost - state.cash))} to go`}</em></button>`;
+  }).join('')}</div>`;
+  el.querySelectorAll('[data-grow]').forEach((b) => (b.onclick = () => {
+    const c = cards[+b.dataset.grow];
+    if (!buyGrowth(state, c.kind, c.key)) { sfx.error(); toast(`${c.name} costs ${money(c.cost)}. You have ${money(state.cash, true)}.`); return; }
+    sfx.achieve();
+    toast(c.kind === 'loc' ? `${c.icon} The ${c.name} is open! ${state.stands[c.key].crew[0].name} will run it, at ${money(priceAt(state, c.key), true)} a cup.`
+      : c.kind === 'drink' || c.kind === 'cookies' ? `${c.icon} ${c.name} on sale! Tap Stock up to buy what you need.`
+      : `${c.icon} ${c.name} is yours!`, 3500);
+    refresh(info);
+  }));
+}
 // warnings that change as you plan: stands expected to lose money today
 function updateDayTips(info = today(state)) {
   const el = $('#dayTips'); if (!el) return;
